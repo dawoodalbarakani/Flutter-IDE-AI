@@ -14,6 +14,17 @@ import {
 import { McpOAuthScope, verifyAccessToken } from '@/lib/mcp-oauth';
 import { getPublicOrigin } from '@/lib/mcp-origin';
 import { runFlutterAiReasoning } from '@/lib/gemini';
+import { FlutterEngineClient } from '@/lib/flutter-engine-client';
+
+function createFlutterEngineClient(): FlutterEngineClient | undefined {
+  const endpoint = process.env.MOMKEN_FLUTTER_ENGINE_URL?.trim();
+  const token = process.env.MOMKEN_FLUTTER_ENGINE_TOKEN?.trim();
+  if (!endpoint && !token) return undefined;
+  if (!endpoint || !token) {
+    throw new Error('Both MOMKEN_FLUTTER_ENGINE_URL and MOMKEN_FLUTTER_ENGINE_TOKEN are required');
+  }
+  return new FlutterEngineClient(endpoint, token);
+}
 
 function getSameOriginCorsHeaders(req: NextRequest): Record<string, string> {
   const publicOrigin = getPublicOrigin(req);
@@ -110,6 +121,12 @@ export async function GET(req: NextRequest) {
               scopes: auth.claims.scopes,
               sessionId: session.sessionId,
               toolsCount: MCP_TOOLS.length,
+      flutterEngineIntegration: {
+        enabled: Boolean(process.env.MOMKEN_FLUTTER_ENGINE_URL && process.env.MOMKEN_FLUTTER_ENGINE_TOKEN),
+      },
+              flutterEngineIntegration: Boolean(
+                process.env.MOMKEN_FLUTTER_ENGINE_URL && process.env.MOMKEN_FLUTTER_ENGINE_TOKEN
+              ),
             })}\n\n`
           )
         );
@@ -188,6 +205,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  let flutterEngine: FlutterEngineClient | undefined;
+  try {
+    flutterEngine = createFlutterEngineClient();
+  } catch {
+    return NextResponse.json(
+      { jsonrpc: '2.0', id: null, error: { code: -32002, message: 'MOMKEN Flutter Engine integration configuration is invalid' } },
+      { status: 503, headers: corsHeaders }
+    );
+  }
+
   const incomingSessionId =
     req.headers.get('mcp-session-id') ?? req.nextUrl.searchParams.get('sessionId');
   if (incomingSessionId) {
@@ -235,7 +262,7 @@ export async function POST(req: NextRequest) {
           baseAuth.claims.clientId
         ).sessionId;
       }
-      const res = await handleMcpJsonRpc(rpcReq, aiExecutor);
+      const res = await handleMcpJsonRpc(rpcReq, aiExecutor, flutterEngine);
       if (rpcReq.id !== undefined) {
         responses.push(res);
       }
@@ -288,14 +315,14 @@ export async function POST(req: NextRequest) {
   // Notifications without an id return 202 Accepted per MCP Streamable HTTP spec
   if (rpcReq.id === undefined && rpcReq.method.startsWith('notifications/')) {
     if (rpcReq.method.startsWith('notifications/ide/')) {
-      await handleMcpJsonRpc(rpcReq, aiExecutor);
+      await handleMcpJsonRpc(rpcReq, aiExecutor, flutterEngine);
     }
     const headers = new Headers(corsHeaders);
     if (sessionId) headers.set('Mcp-Session-Id', sessionId);
     return new NextResponse(null, { status: 202, headers });
   }
 
-  const response = await handleMcpJsonRpc(rpcReq, aiExecutor);
+  const response = await handleMcpJsonRpc(rpcReq, aiExecutor, flutterEngine);
   const headers = new Headers(corsHeaders);
   if (sessionId) {
     headers.set('Mcp-Session-Id', sessionId);
