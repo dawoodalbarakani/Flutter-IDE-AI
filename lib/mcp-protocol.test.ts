@@ -199,7 +199,7 @@ test('design_flutter_architecture scopes every generated path and code symbol to
     starterCode: string;
   };
   assert.equal(blueprint.feature, 'authentication');
-  assert.match(blueprint.folderStructure, /authentication_dto\\.dart/);
+  assert.match(blueprint.folderStructure, /authentication_dto\.dart/);
   assert.doesNotMatch(blueprint.folderStructure, /orders|checkout/);
   assert.match(blueprint.starterCode, /Authentication/);
   assert.doesNotMatch(blueprint.starterCode, /Order|Checkout/);
