@@ -70,6 +70,13 @@ export interface JsonRpcResponse {
   };
 }
 
+export const FLUTTER_ENGINE_TOOL_PREFIX = 'engine__';
+
+export interface FlutterEngineBridge {
+  listTools(): Promise<Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>>;
+  callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
+}
+
 export const MCP_SERVER_INFO = {
   name: 'momken-flutter-intelligence-engine',
   title: 'MOMKEN Flutter Intelligence Engine',
@@ -523,7 +530,8 @@ function emitStreamedPerformanceTips(args: Record<string, unknown>) {
 
 export async function handleMcpJsonRpc(
   req: JsonRpcRequest,
-  aiExecutor?: (toolName: string, args: Record<string, unknown>) => Promise<string | null>
+  aiExecutor?: (toolName: string, args: Record<string, unknown>) => Promise<string | null>,
+  flutterEngine?: FlutterEngineBridge,
 ): Promise<JsonRpcResponse> {
   const id = req.id ?? null;
 
@@ -622,15 +630,33 @@ export async function handleMcpJsonRpc(
     }
 
     case 'tools/list': {
+      let engineTools: Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }> = [];
+      if (flutterEngine) {
+        try {
+          engineTools = await flutterEngine.listTools();
+        } catch (error) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32002,
+              message: error instanceof Error ? error.message : 'Flutter Engine is unavailable',
+            },
+          };
+        }
+      }
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          tools: MCP_TOOLS.map(({ name, description, inputSchema }) => ({
-            name,
-            description,
-            inputSchema,
-          })),
+          tools: [
+            ...MCP_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+            ...engineTools.map(({ name, description, inputSchema }) => ({
+              name: `${FLUTTER_ENGINE_TOOL_PREFIX}${name}`,
+              description: description ? `MOMKEN Flutter Engine: ${description}` : 'MOMKEN Flutter Engine remote tool',
+              inputSchema,
+            })),
+          ],
         },
       };
     }
@@ -710,6 +736,33 @@ export async function handleMcpJsonRpc(
     case 'tools/call': {
       const toolName = String(req.params?.name ?? '');
       const args = (req.params?.arguments as Record<string, unknown>) ?? {};
+
+      if (toolName.startsWith(FLUTTER_ENGINE_TOOL_PREFIX)) {
+        if (!flutterEngine) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32601, message: 'MOMKEN Flutter Engine integration is not configured' },
+          };
+        }
+        const remoteToolName = toolName.slice(FLUTTER_ENGINE_TOOL_PREFIX.length);
+        try {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: await flutterEngine.callTool(remoteToolName, args),
+          };
+        } catch (error) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32002,
+              message: error instanceof Error ? error.message : 'MOMKEN Flutter Engine tool call failed',
+            },
+          };
+        }
+      }
 
       if (!MCP_TOOLS.some((t) => t.name === toolName)) {
         return {
