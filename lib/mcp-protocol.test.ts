@@ -229,3 +229,62 @@ test('generate_state_management_module emits a self-contained Riverpod contract 
   assert.match(code, /_load\(ref\.read\(invoiceRepositoryProvider\)\)/);
   assert.match(code, /ref\.onDispose\(\(\) => _activeCancelToken\?\.cancel\(\)\)/);
 });
+
+test('MCP tools/list exposes namespaced tools from the connected Flutter Engine', async () => {
+  const res = await handleMcpJsonRpc(
+    { jsonrpc: '2.0', id: 40, method: 'tools/list' },
+    undefined,
+    {
+      listTools: async () => [{
+        name: 'search_flutter_knowledge',
+        description: 'Search indexed Flutter engineering knowledge',
+        inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      }],
+      callTool: async () => null,
+    },
+  );
+
+  assert.equal(res.error, undefined);
+  const result = res.result as { tools: Array<{ name: string }> };
+  assert.equal(result.tools.some((tool) => tool.name === 'search_flutter_knowledge'), false);
+  assert.equal(result.tools.some((tool) => tool.name === 'engine__search_flutter_knowledge'), true);
+});
+
+test('MCP tools/call forwards namespaced Flutter Engine tool calls and preserves upstream results', async () => {
+  let calledName = '';
+  let calledArgs: Record<string, unknown> = {};
+  const expected = { content: [{ type: 'text', text: 'knowledge results' }] };
+  const res = await handleMcpJsonRpc(
+    {
+      jsonrpc: '2.0',
+      id: 41,
+      method: 'tools/call',
+      params: { name: 'engine__search_flutter_knowledge', arguments: { query: 'Riverpod cancellation' } },
+    },
+    undefined,
+    {
+      listTools: async () => [],
+      callTool: async (name, args) => {
+        calledName = name;
+        calledArgs = args;
+        return expected;
+      },
+    },
+  );
+
+  assert.equal(res.error, undefined);
+  assert.equal(calledName, 'search_flutter_knowledge');
+  assert.deepEqual(calledArgs, { query: 'Riverpod cancellation' });
+  assert.deepEqual(res.result, expected);
+});
+
+test('MCP rejects remote engine tool calls when the integration is not configured', async () => {
+  const res = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 42,
+    method: 'tools/call',
+    params: { name: 'engine__analyze_flutter_project', arguments: { project_path: 'app' } },
+  });
+  assert.equal(res.error?.code, -32601);
+});
+
