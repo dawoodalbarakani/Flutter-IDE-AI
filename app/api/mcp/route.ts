@@ -121,9 +121,6 @@ export async function GET(req: NextRequest) {
               scopes: auth.claims.scopes,
               sessionId: session.sessionId,
               toolsCount: MCP_TOOLS.length,
-      flutterEngineIntegration: {
-        enabled: Boolean(process.env.MOMKEN_FLUTTER_ENGINE_URL && process.env.MOMKEN_FLUTTER_ENGINE_TOKEN),
-      },
               flutterEngineIntegration: Boolean(
                 process.env.MOMKEN_FLUTTER_ENGINE_URL && process.env.MOMKEN_FLUTTER_ENGINE_TOKEN
               ),
@@ -177,6 +174,9 @@ export async function GET(req: NextRequest) {
       discoveryEndpoint: `${origin}/.well-known/oauth-protected-resource`,
       authorizationServerMetadata: `${origin}/.well-known/oauth-authorization-server`,
       toolsCount: MCP_TOOLS.length,
+      flutterEngineIntegration: {
+        enabled: Boolean(process.env.MOMKEN_FLUTTER_ENGINE_URL && process.env.MOMKEN_FLUTTER_ENGINE_TOKEN),
+      },
       activeSessionsCount: listActiveSessions().length,
     },
     { headers: corsHeaders }
