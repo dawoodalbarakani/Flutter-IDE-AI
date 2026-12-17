@@ -428,7 +428,7 @@ final class MomkenFlutterMcpServer {
               category: 'Performance',
               impact: 'Low',
               title: 'Isolate repaints with const leaves and RepaintBoundary',
-              recommendation: perfReport.productionRecommendations.first,
+              recommendation: perfReport.productionOptimizations.first,
               line: 1,
             );
           } else {
