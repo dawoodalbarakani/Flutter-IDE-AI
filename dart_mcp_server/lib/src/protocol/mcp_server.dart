@@ -4,7 +4,9 @@ import 'dart:io';
 
 import '../debugging/performance_debugger.dart';
 import '../generators/architecture_generator.dart';
+import '../ide/ide_realtime_channel.dart';
 import '../linting/dart_realtime_linter.dart';
+import '../project/architecture_compliance_checker.dart';
 import '../project/flutter_project_parser.dart';
 import '../project/pubspec_analyzer.dart';
 import 'mcp_types.dart';
@@ -16,20 +18,26 @@ final class MomkenFlutterMcpServer {
     FlutterProjectParser? projectParser,
     PubspecAnalyzer? pubspecAnalyzer,
     ArchitectureGenerator? architectureGenerator,
+    ArchitectureComplianceChecker? complianceChecker,
     DartRealtimeLinter? realtimeLinter,
     PerformanceDebugger? performanceDebugger,
+    IdeRealtimeChannel? ideChannel,
   })  : _projectParser = projectParser ?? const FlutterProjectParser(),
         _pubspecAnalyzer = pubspecAnalyzer ?? const PubspecAnalyzer(),
         _architectureGenerator = architectureGenerator ?? const ArchitectureGenerator(),
+        _complianceChecker = complianceChecker ?? const ArchitectureComplianceChecker(),
         _realtimeLinter = realtimeLinter ?? const DartRealtimeLinter(),
-        _performanceDebugger = performanceDebugger ?? const PerformanceDebugger();
+        _performanceDebugger = performanceDebugger ?? const PerformanceDebugger(),
+        ideChannel = ideChannel ?? IdeRealtimeChannel();
 
   final String workspaceRoot;
   final FlutterProjectParser _projectParser;
   final PubspecAnalyzer _pubspecAnalyzer;
   final ArchitectureGenerator _architectureGenerator;
+  final ArchitectureComplianceChecker _complianceChecker;
   final DartRealtimeLinter _realtimeLinter;
   final PerformanceDebugger _performanceDebugger;
+  final IdeRealtimeChannel ideChannel;
 
   static const List<McpToolDefinition> tools = <McpToolDefinition>[
     McpToolDefinition(
@@ -50,13 +58,29 @@ final class MomkenFlutterMcpServer {
     McpToolDefinition(
       name: 'analyze_pubspec',
       description:
-          'Parses and audits pubspec.yaml for Dart 3 SDK constraints, unpinned dependencies, strict lints, and architecture packages.',
+          'Parses and audits pubspec.yaml for outdated versions, conflicting packages, Dart 3 SDK constraints, and strict lints.',
       inputSchema: <String, Object?>{
         'type': 'object',
         'properties': <String, Object?>{
           'pubspecYaml': <String, Object?>{
             'type': 'string',
             'description': 'Raw pubspec.yaml content (reads workspace pubspec.yaml if omitted)',
+          },
+        },
+        'required': <String>[],
+      },
+    ),
+    McpToolDefinition(
+      name: 'check_architecture_compliance',
+      description:
+          'Scans lib/ Dart files for Clean Architecture boundary leaks and BLoC/Riverpod best-practice compliance.',
+      inputSchema: <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'pattern': <String, Object?>{
+            'type': 'string',
+            'enum': <String>['auto', 'riverpod', 'bloc'],
+            'description': 'Target state architecture rule set',
           },
         },
         'required': <String>[],
@@ -112,33 +136,81 @@ final class MomkenFlutterMcpServer {
         'required': <String>['dartCode'],
       },
     ),
+    McpToolDefinition(
+      name: 'push_ide_code_suggestion',
+      description:
+          'Pushes a live replacement patch and rationale directly to connected IDE clients via MCP notifications.',
+      inputSchema: <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'filePath': <String, Object?>{'type': 'string', 'description': 'Workspace-relative file path'},
+          'startLine': <String, Object?>{'type': 'integer', 'description': '1-indexed start line'},
+          'endLine': <String, Object?>{'type': 'integer', 'description': '1-indexed end line'},
+          'title': <String, Object?>{'type': 'string', 'description': 'Short suggestion headline'},
+          'rationale': <String, Object?>{'type': 'string', 'description': 'Engineering justification'},
+          'replacementCode': <String, Object?>{'type': 'string', 'description': 'Replacement Dart 3 snippet'},
+        },
+        'required': <String>['filePath', 'title', 'replacementCode'],
+      },
+    ),
+    McpToolDefinition(
+      name: 'highlight_null_safety_issues',
+      description:
+          'Scans Dart source code for null-safety hazards and streams line highlight notifications to the editor.',
+      inputSchema: <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'filePath': <String, Object?>{'type': 'string', 'description': 'Target Dart file path'},
+          'dartCode': <String, Object?>{'type': 'string', 'description': 'Dart code buffer'},
+        },
+        'required': <String>['filePath', 'dartCode'],
+      },
+    ),
+    McpToolDefinition(
+      name: 'stream_performance_tips',
+      description:
+          'Profiles Flutter widgets and streams prioritized 60/120Hz performance tips onto the IDE channel.',
+      inputSchema: <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'filePath': <String, Object?>{'type': 'string', 'description': 'Target widget file path'},
+          'dartCode': <String, Object?>{'type': 'string', 'description': 'Widget build() source code'},
+        },
+        'required': <String>['filePath', 'dartCode'],
+      },
+    ),
   ];
 
   /// Starts the stdio JSON-RPC 2.0 transport loop (logs strictly to stderr).
   Future<void> serveStdio() async {
     stderr.writeln('MOMKEN Flutter Intelligence Engine (Dart MCP) listening on stdio...');
-    await for (final line
-        in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
-      if (line.trim().isEmpty) continue;
-      try {
-        final decoded = jsonDecode(line);
-        if (decoded is! Map<String, Object?>) continue;
-        final req = JsonRpcRequest.fromJson(decoded);
-        final res = await handleRequest(req);
-        if (req.id != null) {
-          stdout.writeln(jsonEncode(res.toJson()));
+    final sub = ideChannel.attachStdout();
+    try {
+      await for (final line
+          in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.trim().isEmpty) continue;
+        try {
+          final decoded = jsonDecode(line);
+          if (decoded is! Map<String, Object?>) continue;
+          final req = JsonRpcRequest.fromJson(decoded);
+          final res = await handleRequest(req);
+          if (req.id != null) {
+            stdout.writeln(jsonEncode(res.toJson()));
+          }
+        } catch (err) {
+          stderr.writeln('MCP parse error: $err');
+          stdout.writeln(
+            jsonEncode(
+              const JsonRpcResponse.error(
+                id: null,
+                error: JsonRpcError(code: -32700, message: 'Invalid JSON-RPC payload'),
+              ).toJson(),
+            ),
+          );
         }
-      } catch (err) {
-        stderr.writeln('MCP parse error: $err');
-        stdout.writeln(
-          jsonEncode(
-            const JsonRpcResponse.error(
-              id: null,
-              error: JsonRpcError(code: -32700, message: 'Invalid JSON-RPC payload'),
-            ).toJson(),
-          ),
-        );
       }
+    } finally {
+      await sub.cancel();
     }
   }
 
@@ -160,10 +232,18 @@ final class MomkenFlutterMcpServer {
               'tools': <String, Object?>{'listChanged': false},
               'resources': <String, Object?>{'listChanged': false},
               'prompts': <String, Object?>{'listChanged': false},
+              'logging': const <String, Object?>{},
+              'experimental': <String, Object?>{
+                'ideRealtimeNotifications': const <String>[
+                  'notifications/momken/codeSuggestion',
+                  'notifications/momken/nullSafetyHighlight',
+                  'notifications/momken/performanceTip',
+                ],
+              },
             },
             'serverInfo': <String, Object?>{
               'name': 'momken-flutter-mcp-dart',
-              'version': '1.0.0',
+              'version': '1.1.0',
             },
           },
         );
@@ -214,6 +294,12 @@ final class MomkenFlutterMcpServer {
           final analysis = _pubspecAnalyzer.analyze(yaml);
           return _textToolResult(req.id, jsonEncode(analysis.toJson()));
 
+        case 'check_architecture_compliance':
+          final pattern = args['pattern']?.toString() ?? 'auto';
+          final compliance =
+              await _complianceChecker.checkWorkspace(workspaceRoot, pattern: pattern);
+          return _textToolResult(req.id, jsonEncode(compliance.toJson()));
+
         case 'generate_architecture_boilerplate':
           final featureName = args['featureName']?.toString() ?? '';
           if (featureName.trim().isEmpty) {
@@ -263,6 +349,111 @@ final class MomkenFlutterMcpServer {
           }
           final perfReport = _performanceDebugger.inspect(dartCode);
           return _textToolResult(req.id, jsonEncode(perfReport.toJson()));
+
+        case 'push_ide_code_suggestion':
+          final filePath = args['filePath']?.toString() ?? 'lib/main.dart';
+          final title = args['title']?.toString() ?? '';
+          final replacementCode = args['replacementCode']?.toString() ?? '';
+          if (title.trim().isEmpty || replacementCode.trim().isEmpty) {
+            return JsonRpcResponse.error(
+              id: req.id,
+              error: const JsonRpcError(
+                code: -32602,
+                message: 'filePath, title, and replacementCode are required',
+              ),
+            );
+          }
+          final startLine = int.tryParse(args['startLine']?.toString() ?? '1') ?? 1;
+          final endLine = int.tryParse(args['endLine']?.toString() ?? '$startLine') ?? startLine;
+          final notif = ideChannel.pushCodeSuggestion(
+            filePath: filePath,
+            startLine: startLine,
+            endLine: endLine,
+            title: title,
+            rationale: args['rationale']?.toString() ?? 'Suggested by connected LLM',
+            replacementCode: replacementCode,
+          );
+          return _textToolResult(
+            req.id,
+            jsonEncode(<String, Object?>{'pushed': true, 'seq': notif.seq, 'filePath': filePath}),
+          );
+
+        case 'highlight_null_safety_issues':
+          final filePath = args['filePath']?.toString() ?? 'lib/main.dart';
+          final dartCode = args['dartCode']?.toString() ?? '';
+          if (dartCode.trim().isEmpty) {
+            return JsonRpcResponse.error(
+              id: req.id,
+              error: const JsonRpcError(code: -32602, message: 'dartCode is required'),
+            );
+          }
+          final lintReport = _realtimeLinter.lint(dartCode);
+          final nullIssues = lintReport.diagnostics
+              .where((d) =>
+                  d.category == 'Null Safety' ||
+                  d.ruleId == 'use_build_context_synchronously' ||
+                  d.ruleId == 'missing_controller_dispose')
+              .map((d) => d.toJson())
+              .toList(growable: false);
+          final notif = ideChannel.highlightNullSafetyIssues(
+            filePath: filePath,
+            issues: nullIssues,
+          );
+          return _textToolResult(
+            req.id,
+            jsonEncode(<String, Object?>{
+              'broadcasted': true,
+              'seq': notif.seq,
+              'issueCount': nullIssues.length,
+              'issues': nullIssues,
+            }),
+          );
+
+        case 'stream_performance_tips':
+          final filePath = args['filePath']?.toString() ?? 'lib/main.dart';
+          final dartCode = args['dartCode']?.toString() ?? '';
+          if (dartCode.trim().isEmpty) {
+            return JsonRpcResponse.error(
+              id: req.id,
+              error: const JsonRpcError(code: -32602, message: 'dartCode is required'),
+            );
+          }
+          final perfReport = _performanceDebugger.inspect(dartCode);
+          final total = perfReport.findings.isEmpty ? 1 : perfReport.findings.length;
+          if (perfReport.findings.isEmpty) {
+            ideChannel.streamPerformanceTip(
+              filePath: filePath,
+              tipIndex: 1,
+              totalTips: 1,
+              category: 'Performance',
+              impact: 'Low',
+              title: 'Isolate repaints with const leaves and RepaintBoundary',
+              recommendation: perfReport.productionRecommendations.first,
+              line: 1,
+            );
+          } else {
+            for (var i = 0; i < perfReport.findings.length; i++) {
+              final f = perfReport.findings[i];
+              ideChannel.streamPerformanceTip(
+                filePath: filePath,
+                tipIndex: i + 1,
+                totalTips: total,
+                category: f.category,
+                impact: f.severity == 'error' ? 'High' : 'Medium',
+                title: f.title,
+                recommendation: f.suggestion,
+                line: f.line,
+              );
+            }
+          }
+          return _textToolResult(
+            req.id,
+            jsonEncode(<String, Object?>{
+              'streamed': true,
+              'filePath': filePath,
+              'tipsStreamed': total,
+            }),
+          );
 
         default:
           return JsonRpcResponse.error(

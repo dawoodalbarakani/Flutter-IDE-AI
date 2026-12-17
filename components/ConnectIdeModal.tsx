@@ -6,13 +6,18 @@ import { Check, Copy, Download, Terminal, X, Radio } from 'lucide-react';
 interface ConnectIdeModalProps {
   open: boolean;
   onClose: () => void;
+  accessToken?: string | null;
 }
 
 type IdeTarget = 'chatgpt' | 'dart' | 'cursor' | 'vscode' | 'claude' | 'http';
 
 const emptySubscribe = () => () => {};
 
-export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps) {
+export default function ConnectIdeModal({
+  open,
+  onClose,
+  accessToken = null,
+}: ConnectIdeModalProps) {
   const [target, setTarget] = useState<IdeTarget>('chatgpt');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const origin = useSyncExternalStore(
@@ -25,17 +30,24 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
 
   if (!open) return null;
 
+  const tokenPlaceholder = accessToken ? accessToken : '<MOMKEN_OAUTH2_BEARER_TOKEN>';
+
   const configs: Record<IdeTarget, { title: string; fileHint: string; json: string }> = {
     chatgpt: {
-      title: 'ChatGPT External MCP Connector (No Auth)',
-      fileHint: 'Settings -> Connectors -> Add Custom MCP',
+      title: 'ChatGPT External MCP Connector (OAuth 2.1 PKCE)',
+      fileHint: 'Settings -> Connectors -> Add Custom MCP (OAuth 2.1)',
       json: JSON.stringify(
         {
           name: 'MOMKEN Flutter Intelligence Engine',
           mcp_server_url: `${origin}/api/mcp`,
-          authentication: 'none',
+          authentication: 'oauth2',
+          authorization_endpoint: `${origin}/oauth/authorize`,
+          token_endpoint: `${origin}/api/mcp/oauth/token`,
           registration_endpoint: `${origin}/api/mcp/register`,
-          discovery_endpoint: `${origin}/.well-known/oauth-protected-resource`,
+          discovery_endpoint: `${origin}/.well-known/oauth-authorization-server`,
+          protected_resource_metadata: `${origin}/.well-known/oauth-protected-resource`,
+          scopes_supported: ['mcp:tools', 'mcp:resources', 'mcp:ide'],
+          code_challenge_method: 'S256',
           transports: ['streamable-http', 'sse'],
         },
         null,
@@ -64,7 +76,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
       ),
     },
     cursor: {
-      title: 'Cursor MCP Configuration',
+      title: 'Cursor MCP Configuration (OAuth 2.1 Bridge)',
       fileHint: '.cursor/mcp.json',
       json: JSON.stringify(
         {
@@ -74,6 +86,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
               args: ['./momken-flutter-mcp.mjs', '--workspace', '${workspaceFolder}'],
               env: {
                 MOMKEN_MCP_ENDPOINT: `${origin}/api/mcp`,
+                MOMKEN_MCP_TOKEN: tokenPlaceholder,
               },
             },
           },
@@ -83,7 +96,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
       ),
     },
     vscode: {
-      title: 'VS Code Copilot MCP Configuration',
+      title: 'VS Code Copilot MCP Configuration (OAuth 2.1 Bridge)',
       fileHint: '.vscode/mcp.json',
       json: JSON.stringify(
         {
@@ -94,6 +107,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
               args: ['./momken-flutter-mcp.mjs', '--workspace', '${workspaceFolder}'],
               env: {
                 MOMKEN_MCP_ENDPOINT: `${origin}/api/mcp`,
+                MOMKEN_MCP_TOKEN: tokenPlaceholder,
               },
             },
           },
@@ -103,7 +117,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
       ),
     },
     claude: {
-      title: 'Claude Desktop Configuration',
+      title: 'Claude Desktop Configuration (OAuth 2.1 Bridge)',
       fileHint: 'claude_desktop_config.json',
       json: JSON.stringify(
         {
@@ -113,6 +127,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
               args: ['/absolute/path/to/momken-flutter-mcp.mjs', '--workspace', '/path/to/flutter_app'],
               env: {
                 MOMKEN_MCP_ENDPOINT: `${origin}/api/mcp`,
+                MOMKEN_MCP_TOKEN: tokenPlaceholder,
               },
             },
           },
@@ -122,13 +137,18 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
       ),
     },
     http: {
-      title: 'Direct HTTP / SSE JSON-RPC Endpoint',
+      title: 'Direct HTTP / SSE JSON-RPC Endpoint (Bearer Protected)',
       fileHint: 'POST /api/mcp · GET /api/mcp (SSE)',
       json: JSON.stringify(
         {
           transport: 'streamable-http',
           endpoint: `${origin}/api/mcp`,
+          authorization: 'Bearer <OAuth 2.1 JWT>',
           protocolVersion: '2024-11-05',
+          sampleHeaders: {
+            Authorization: `Bearer ${tokenPlaceholder}`,
+            'Content-Type': 'application/json',
+          },
           sampleInitialize: {
             jsonrpc: '2.0',
             id: 1,
@@ -158,31 +178,51 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
     setProbeState('loading');
     setProbeDetail('');
     try {
-      const regRes = await fetch('/api/mcp/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_name: 'MOMKEN Live Probe',
-          redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      const [unauthRes, asRes] = await Promise.all([
+        fetch('/api/mcp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 98, method: 'initialize', params: {} }),
         }),
-      });
-      const regData = await regRes.json();
+        fetch('/.well-known/oauth-authorization-server'),
+      ]);
+      const wwwAuth = unauthRes.headers.get('www-authenticate') ?? '';
+      const asJson = await asRes.json();
 
-      const res = await fetch('/api/mcp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'initialize', params: {} }),
-      });
-      const sessionId = res.headers.get('mcp-session-id');
-      const data = await res.json();
-      if (res.ok && data?.result?.protocolVersion) {
+      if (unauthRes.status !== 401 || !asRes.ok) {
+        setProbeState('error');
+        setProbeDetail(
+          `Expected 401 guard + RFC 8414 metadata; got HTTP ${unauthRes.status} / ${asRes.status}`
+        );
+        return;
+      }
+
+      if (!accessToken) {
         setProbeState('ok');
         setProbeDetail(
-          `Connected · ${data.result.serverInfo.name} · Session ${sessionId ?? 'active'} · Client ${regData.client_id ?? 'ok'}`
+          `OAuth 2.1 Guard Active (HTTP 401 on unauth, PKCE=${asJson.code_challenge_methods_supported?.join(',') ?? 'S256'}) · Authorize in IDE & Preview or MCP Tools to test Bearer initialize`
+        );
+        return;
+      }
+
+      const authRes = await fetch('/api/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'initialize', params: {} }),
+      });
+      const sessionId = authRes.headers.get('mcp-session-id');
+      const data = await authRes.json();
+      if (authRes.ok && data?.result?.protocolVersion) {
+        setProbeState('ok');
+        setProbeDetail(
+          `OAuth 2.1 Authenticated · Guard=${wwwAuth.includes('Bearer') ? '401' : 'ok'} · ${data.result.serverInfo.name} · Session ${sessionId ?? 'active'}`
         );
       } else {
         setProbeState('error');
-        setProbeDetail(data?.error?.message || 'Unexpected MCP handshake response.');
+        setProbeDetail(data?.error_description || data?.error?.message || 'Bearer initialize failed.');
       }
     } catch (err) {
       setProbeState('error');
@@ -204,7 +244,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
               Connect ChatGPT or Local IDE to MOMKEN MCP Server
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              No-auth Streamable HTTP / SSE for ChatGPT or local stdio bridge for Dart 3 &amp; Node
+              OAuth 2.1 PKCE (S256) authenticated Streamable HTTP / SSE for ChatGPT, or Bearer-configured stdio bridge
             </p>
           </div>
           <button
@@ -222,7 +262,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
             {(
               [
-                { id: 'chatgpt', label: 'ChatGPT (No Auth)' },
+                { id: 'chatgpt', label: 'ChatGPT (OAuth 2.1)' },
                 { id: 'dart', label: 'Dart 3 Server' },
                 { id: 'cursor', label: 'Cursor' },
                 { id: 'vscode', label: 'VS Code' },
@@ -250,11 +290,12 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Terminal className="h-4 w-4 text-sky-700" />
-                <span>Standalone Local Stdio Bridge</span>
+                <span>Standalone Local Stdio Bridge (Bearer Auth Supported)</span>
               </div>
               <p className="text-xs leading-relaxed text-slate-600">
-                Reads your local <code className="font-mono text-slate-800">lib/</code> &{' '}
-                <code className="font-mono text-slate-800">pubspec.yaml</code> directly and forwards
+                Reads your local <code className="font-mono text-slate-800">lib/</code> &amp;{' '}
+                <code className="font-mono text-slate-800">pubspec.yaml</code> directly and passes{' '}
+                <code className="font-mono text-slate-800">MOMKEN_MCP_TOKEN</code> when forwarding
                 diagnostics to MOMKEN Engine.
               </p>
             </div>
@@ -303,10 +344,10 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
           <div className="flex flex-col justify-between gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center">
             <div className="text-xs text-slate-600">
               {probeState === 'idle' && (
-                <span>Verify live JSON-RPC 2.0 handshake against this server instance.</span>
+                <span>Verify 401 guard, OAuth 2.1 discovery, and Bearer JSON-RPC handshake.</span>
               )}
               {probeState === 'loading' && (
-                <span className="font-medium text-sky-700">Testing MCP initialize handshake...</span>
+                <span className="font-medium text-sky-700">Testing OAuth 2.1 guard &amp; MCP handshake...</span>
               )}
               {probeState === 'ok' && (
                 <span className="font-medium text-emerald-700">{probeDetail}</span>
@@ -322,7 +363,7 @@ export default function ConnectIdeModal({ open, onClose }: ConnectIdeModalProps)
               className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50"
             >
               <Radio className="h-3.5 w-3.5 text-sky-700" />
-              <span>Test Live Handshake</span>
+              <span>Test OAuth 2.1 Probe</span>
             </button>
           </div>
         </div>

@@ -208,4 +208,60 @@ dev_dependencies:
   bloc_test: ^10.0.0
   mocktail: ^1.0.4`,
   },
+  {
+    id: 'gorouter-drift',
+    label: 'GoRouter + Drift Shell',
+    filePath: 'lib/core/router/app_router.dart',
+    description:
+      'StatefulShellRoute declarative navigation with Riverpod auth redirect listener and Drift local reactive stream.',
+    dartCode: `import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final authState = ref.watch(authStateProvider);
+  return GoRouter(
+    initialLocation: '/orders',
+    redirect: (context, state) {
+      final loggedIn = authState.valueOrNull != null;
+      final loggingIn = state.matchedLocation == '/login';
+      if (!loggedIn && !loggingIn) return '/login';
+      if (loggedIn && loggingIn) return '/orders';
+      return null;
+    },
+    routes: [
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, shell) => Scaffold(body: shell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/orders',
+                builder: (context, state) => const Text('Offline-First Orders'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+});`,
+    pubspecYaml: `name: momken_offline_shell
+version: 1.4.0+8
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.8.1
+  drift: ^2.26.0
+  flutter_secure_storage: ^9.2.4
+
+dev_dependencies:
+  very_good_analysis: ^7.0.0
+  riverpod_generator: ^2.6.3`,
+  },
 ];

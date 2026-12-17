@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { MCP_OAUTH_SCOPES } from '@/lib/mcp-oauth';
+import { getPublicOrigin } from '@/lib/mcp-origin';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -11,21 +13,20 @@ export async function OPTIONS() {
 }
 
 export async function GET(req: NextRequest) {
-  const configured = process.env.APP_URL;
-  const origin =
-    configured && configured !== 'MY_APP_URL'
-      ? configured.replace(/\/+$/, '')
-      : req.nextUrl.origin;
+  const origin = getPublicOrigin(req);
 
   return NextResponse.json(
     {
       resource: `${origin}/api/mcp`,
-      authentication: 'none',
-      auth_required: false,
+      resource_name: 'MOMKEN Flutter Intelligence Engine',
+      authorization_servers: [origin],
+      authentication: 'oauth2',
+      auth_required: true,
+      bearer_methods_supported: ['header'],
+      scopes_supported: [...MCP_OAUTH_SCOPES],
       registration_endpoint: `${origin}/api/mcp/register`,
       mcp_endpoint: `${origin}/api/mcp`,
       transports: ['streamable-http', 'sse'],
-      bearer_methods_supported: [],
     },
     { headers: CORS_HEADERS }
   );

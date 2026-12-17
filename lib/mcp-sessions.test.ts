@@ -5,7 +5,7 @@ import {
   deleteMcpSession,
   getMcpSession,
   isValidRedirectUri,
-  registerPublicMcpClient,
+  registerOAuthMcpClient,
 } from './mcp-sessions';
 
 test('validates redirect URIs safely', () => {
@@ -15,20 +15,22 @@ test('validates redirect URIs safely', () => {
   assert.equal(isValidRedirectUri('http://evil.example.com/cb'), false);
 });
 
-test('registers public no-auth ChatGPT MCP client and rejects invalid URIs', () => {
-  const okRes = registerPublicMcpClient({
+test('registers OAuth 2.1 MCP client with auth_required true and rejects invalid URIs', () => {
+  const okRes = registerOAuthMcpClient({
     client_name: 'ChatGPT Flutter Architect',
     redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+    token_endpoint_auth_method: 'none',
     mcpEndpoint: 'https://example.com/api/mcp',
   });
   assert.equal(okRes.ok, true);
   if (okRes.ok) {
     assert.equal(okRes.client.token_endpoint_auth_method, 'none');
-    assert.equal(okRes.client.auth_required, false);
+    assert.equal(okRes.client.auth_required, true);
+    assert.deepEqual(okRes.client.grant_types, ['authorization_code', 'refresh_token']);
     assert.equal(okRes.client.client_id.startsWith('momken_'), true);
   }
 
-  const badRes = registerPublicMcpClient({
+  const badRes = registerOAuthMcpClient({
     client_name: 'Bad Client',
     redirect_uris: ['javascript:alert(1)'],
     mcpEndpoint: 'https://example.com/api/mcp',

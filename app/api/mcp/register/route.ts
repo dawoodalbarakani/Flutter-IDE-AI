@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getPublicOrigin } from '@/lib/mcp-origin';
 import {
   listRegisteredMcpClients,
-  registerPublicMcpClient,
+  registerOAuthMcpClient,
 } from '@/lib/mcp-sessions';
 
 const CORS_HEADERS: Record<string, string> = {
@@ -9,15 +10,6 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept',
 };
-
-function getMcpEndpoint(req: NextRequest): string {
-  const configured = process.env.APP_URL;
-  const base =
-    configured && configured !== 'MY_APP_URL'
-      ? configured.replace(/\/+$/, '')
-      : req.nextUrl.origin;
-  return `${base}/api/mcp`;
-}
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
@@ -27,8 +19,10 @@ export async function GET() {
   const clients = listRegisteredMcpClients();
   return NextResponse.json(
     {
-      authRequired: false,
-      token_endpoint_auth_method: 'none',
+      authRequired: true,
+      authentication: 'oauth2',
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      code_challenge_methods_supported: ['S256'],
       registeredCount: clients.length,
       clients,
     },
@@ -50,10 +44,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const result = registerPublicMcpClient({
+  const origin = getPublicOrigin(req);
+  const result = registerOAuthMcpClient({
     client_name: typeof body.client_name === 'string' ? body.client_name : undefined,
     redirect_uris: body.redirect_uris,
-    mcpEndpoint: getMcpEndpoint(req),
+    token_endpoint_auth_method: body.token_endpoint_auth_method,
+    scope: body.scope,
+    mcpEndpoint: `${origin}/api/mcp`,
   });
 
   if (!result.ok) {

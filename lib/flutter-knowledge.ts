@@ -230,6 +230,78 @@ analyzer:
   errors:
     invalid_annotation_target: ignore`,
   },
+  {
+    name: 'cached_network_image',
+    latestVersion: '3.4.1',
+    category: 'UI & Performance',
+    summary: 'Disk/memory cached network image widget with shimmer placeholders, memCacheWidth sizing, and error fallbacks.',
+    nullSafety: true,
+    platforms: ['Android', 'iOS', 'Web', 'macOS', 'Windows', 'Linux'],
+    pubPoints: 150,
+    likes: 5120,
+    popularityPercent: 98,
+    architectureRole: '120Hz smooth scrolling image lists without decoded bitmap jank',
+    recommendedWhen: 'Rendering product grids, avatars, and feeds where decoded image dimensions should match display constraints.',
+    avoidWhen: 'Bundled static assets (use precacheImage + Image.asset).',
+    snippet: `CachedNetworkImage(
+  imageUrl: product.thumbnailUrl,
+  memCacheWidth: 480,
+  fadeInDuration: const Duration(milliseconds: 140),
+  errorWidget: (_, __, ___) => const Icon(Icons.broken_image_outlined),
+)`,
+  },
+  {
+    name: 'flutter_animate',
+    latestVersion: '4.5.2',
+    category: 'UI & Performance',
+    summary: 'Declarative, composable GPU-friendly micro-animations with zero boilerplate AnimationController disposal bugs.',
+    nullSafety: true,
+    platforms: ['Android', 'iOS', 'Web', 'macOS', 'Windows', 'Linux'],
+    pubPoints: 160,
+    likes: 3290,
+    popularityPercent: 95,
+    architectureRole: 'High-polish staggered UI transitions and micro-interactions',
+    recommendedWhen: 'Staggered list entrances, shimmer skeletons, and tactile feedback without controller leaks.',
+    avoidWhen: 'Complex physics simulations or Rive vector state machines.',
+    snippet: `Card(child: content)
+  .animate()
+  .fadeIn(duration: 180.ms, curve: Curves.easeOutCubic)
+  .slideY(begin: 0.04, end: 0);`,
+  },
+  {
+    name: 'talker_flutter',
+    latestVersion: '4.6.14',
+    category: 'Observability',
+    summary: 'Structured error tracking, Dio HTTP inspector, and BLoC/Riverpod observer logs with release-safe filtering.',
+    nullSafety: true,
+    platforms: ['Android', 'iOS', 'Web', 'macOS', 'Windows', 'Linux'],
+    pubPoints: 150,
+    likes: 890,
+    popularityPercent: 89,
+    architectureRole: 'Unified BLoC/Riverpod transition tracing and HTTP debugging',
+    recommendedWhen: 'QA builds and production crash-breadcrumb pipelines integrated with Sentry or Crashlytics.',
+    avoidWhen: 'Production builds logging raw PII or Authorization headers (always redact sensitive fields).',
+    snippet: `Bloc.observer = TalkerBlocObserver(
+  talker: talker,
+  settings: const TalkerBlocLoggerSettings(printTransitions: true),
+);`,
+  },
+  {
+    name: 'mocktail',
+    latestVersion: '1.0.4',
+    category: 'Testing',
+    summary: 'Null-safe Dart mocking library requiring zero build_runner codegen for fast unit and BLoC/Riverpod tests.',
+    nullSafety: true,
+    platforms: ['Android', 'iOS', 'Web', 'macOS', 'Windows', 'Linux'],
+    pubPoints: 160,
+    likes: 1970,
+    popularityPercent: 97,
+    architectureRole: 'Mocking repositories and data sources in dart test & bloc_test',
+    recommendedWhen: 'Every repository/service unit test suite where fast test iteration matters.',
+    avoidWhen: 'Real database integration tests (prefer in-memory Drift SQLite).',
+    snippet: `class MockOrderRepo extends Mock implements OrderRepository {}
+when(() => repo.fetchOrders()).thenAnswer((_) async => [sampleOrder]);`,
+  },
 ];
 
 export interface ArchitecturalBlueprint {

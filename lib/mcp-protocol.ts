@@ -4,17 +4,43 @@ import {
   PRODUCTION_CHECKLIST,
 } from './flutter-knowledge';
 import {
+  analyzeDartCode,
   applyDartQuickFixes,
   runFullStaticAudit,
 } from './flutter-analyzer';
+import {
+  NullSafetyIssueHighlight,
+  publishIdeEvent,
+  sanitizeChannelId,
+} from './ide-realtime-bus';
+import {
+  analyzeFlutterProject,
+  checkBlocAndRiverpodCompliance,
+} from './project-analyzer';
+
+export interface McpToolPropertySchema {
+  type: string;
+  description: string;
+  enum?: string[];
+  items?: Record<string, unknown>;
+  additionalProperties?: unknown;
+}
 
 export interface McpToolDefinition {
   name: string;
   description: string;
-  category: 'Architecture' | 'Diagnostics' | 'State Management' | 'pub.dev' | 'Testing' | 'Performance' | 'Production';
+  category:
+    | 'Architecture'
+    | 'Diagnostics'
+    | 'State Management'
+    | 'pub.dev'
+    | 'Testing'
+    | 'Performance'
+    | 'Production'
+    | 'IDE Real-Time';
   inputSchema: {
     type: 'object';
-    properties: Record<string, { type: string; description: string; enum?: string[] }>;
+    properties: Record<string, McpToolPropertySchema>;
     required: string[];
   };
 }
@@ -46,7 +72,7 @@ export interface JsonRpcResponse {
 export const MCP_SERVER_INFO = {
   name: 'momken-flutter-intelligence-engine',
   title: 'MOMKEN Flutter Intelligence Engine',
-  version: '1.0.0',
+  version: '1.1.0',
   protocolVersion: '2024-11-05',
 };
 
@@ -155,7 +181,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'suggest_ide_realtime_fix',
-    category: 'Diagnostics',
+    category: 'IDE Real-Time',
     description:
       'Real-time editor bridge tool that inspects the active cursor buffer in VS Code / Cursor / Android Studio and returns inline quick-fixes and architectural refactors.',
     inputSchema: {
@@ -165,6 +191,101 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         buffer: { type: 'string', description: 'Current unsaved editor buffer' },
       },
       required: ['filePath', 'buffer'],
+    },
+  },
+  {
+    name: 'push_ide_code_suggestion',
+    category: 'IDE Real-Time',
+    description:
+      'Pushes a live, actionable code suggestion (target line span, rationale, and replacement Dart 3 code) directly into the developer editor stream over SSE.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', description: 'Target IDE channel ID (defaults to "default")' },
+        filePath: { type: 'string', description: 'Workspace-relative file path (e.g. lib/features/checkout/checkout_page.dart)' },
+        startLine: { type: 'number', description: '1-indexed start line number for the patch' },
+        endLine: { type: 'number', description: '1-indexed end line number for the patch' },
+        title: { type: 'string', description: 'Concise suggestion title' },
+        rationale: { type: 'string', description: 'Engineering rationale (null safety, lifecycle, or architecture)' },
+        replacementCode: { type: 'string', description: 'Clean Dart 3 replacement snippet to apply' },
+        statePattern: { type: 'string', description: 'Architecture context', enum: ['riverpod', 'bloc', 'general'] },
+      },
+      required: ['filePath', 'title', 'replacementCode'],
+    },
+  },
+  {
+    name: 'highlight_null_safety_issues',
+    category: 'IDE Real-Time',
+    description:
+      'Scans Dart code for sound null-safety hazards (! bang operators, untyped dynamic, unsafe async BuildContext) and broadcasts line highlights into the connected editor.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', description: 'Target IDE channel ID (defaults to "default")' },
+        filePath: { type: 'string', description: 'Workspace-relative Dart file path' },
+        dartCode: { type: 'string', description: 'Dart source code to inspect for null-safety hazards' },
+      },
+      required: ['filePath', 'dartCode'],
+    },
+  },
+  {
+    name: 'stream_performance_tips',
+    category: 'IDE Real-Time',
+    description:
+      'Profiles Flutter widget trees and streams prioritized 60/120Hz performance optimization tips (shrinkWrap removal, RepaintBoundary, const canonicalization) to the developer editor.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', description: 'Target IDE channel ID (defaults to "default")' },
+        filePath: { type: 'string', description: 'Workspace-relative Dart widget file path' },
+        widgetCode: { type: 'string', description: 'Flutter widget source code to optimize' },
+      },
+      required: ['filePath', 'widgetCode'],
+    },
+  },
+  {
+    name: 'analyze_flutter_project',
+    category: 'Architecture',
+    description:
+      'Scans the Flutter lib/ directory tree, parses pubspec.yaml for outdated or conflicting packages, and evaluates BLoC/Riverpod architectural compliance.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'object',
+          description: 'Map of workspace-relative Dart file paths (e.g. lib/features/orders/bloc/orders_bloc.dart) to file contents',
+          additionalProperties: { type: 'string' },
+        },
+        pubspecYaml: { type: 'string', description: 'Project pubspec.yaml content' },
+        pattern: {
+          type: 'string',
+          description: 'Preferred state architecture to enforce',
+          enum: ['auto', 'riverpod', 'bloc'],
+        },
+      },
+      required: ['pubspecYaml'],
+    },
+  },
+  {
+    name: 'check_architecture_compliance',
+    category: 'Architecture',
+    description:
+      'Checks Dart source files against strict BLoC (immutable/sealed states, bloc_concurrency, no BuildContext) and Riverpod (@riverpod, ref.onDispose, AsyncValue.guard) invariants.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        files: {
+          type: 'object',
+          description: 'Map of relative Dart paths to source code',
+          additionalProperties: { type: 'string' },
+        },
+        pattern: {
+          type: 'string',
+          description: 'Architecture rule set to check',
+          enum: ['auto', 'riverpod', 'bloc'],
+        },
+      },
+      required: ['files'],
     },
   },
 ];
@@ -299,6 +420,106 @@ export async function lookupPubDevPackage(packageName: string): Promise<{
   };
 }
 
+function normalizeFilesMap(rawFiles: unknown): Record<string, string> {
+  if (!rawFiles || typeof rawFiles !== 'object' || Array.isArray(rawFiles)) {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(rawFiles)) {
+    if (count >= 250) break;
+    if (typeof v === 'string') {
+      out[String(k).slice(0, 260)] = v.slice(0, 64000);
+      count++;
+    }
+  }
+  return out;
+}
+
+function emitNullSafetyHighlight(args: Record<string, unknown>) {
+  const channel = sanitizeChannelId(args.channel ? String(args.channel) : 'default');
+  const filePath = String(args.filePath ?? 'lib/main.dart').slice(0, 260);
+  const dartCode = String(args.dartCode ?? '').slice(0, 64000);
+
+  const diagnostics = analyzeDartCode(dartCode);
+  const nullOrSafetyRules = new Set([
+    'avoid_null_bang_operator',
+    'avoid_untyped_dynamic',
+    'use_build_context_synchronously',
+    'missing_controller_dispose',
+    'riverpod_watch_in_callback',
+  ]);
+
+  const issues: NullSafetyIssueHighlight[] = diagnostics
+    .filter((d) => nullOrSafetyRules.has(d.ruleId) || d.category === 'Null Safety')
+    .map((d) => ({
+      line: d.line,
+      ruleId: d.ruleId,
+      severity: d.severity,
+      title: d.title,
+      explanation: d.explanation,
+      fixHint: d.suggestion,
+    }));
+
+  const event = publishIdeEvent(channel, 'null_safety_highlight', {
+    filePath,
+    issues,
+    sourceClient: String(args.sourceClient ?? 'mcp-client').slice(0, 60),
+  });
+
+  return { event, issues, filePath, channel };
+}
+
+function emitStreamedPerformanceTips(args: Record<string, unknown>) {
+  const channel = sanitizeChannelId(args.channel ? String(args.channel) : 'default');
+  const filePath = String(args.filePath ?? 'lib/main.dart').slice(0, 260);
+  const widgetCode = String(args.widgetCode ?? args.dartCode ?? '').slice(0, 64000);
+
+  const audit = runFullStaticAudit(widgetCode);
+  const perfDiagnostics = audit.diagnostics.filter(
+    (d) => d.category === 'Performance' || d.category === 'Memory Leak'
+  );
+
+  const tipsToStream =
+    perfDiagnostics.length > 0
+      ? perfDiagnostics.map((d) => ({
+          category: d.category,
+          impact: (d.severity === 'error' ? 'High' : d.severity === 'warning' ? 'Medium' : 'Low') as
+            | 'High'
+            | 'Medium'
+            | 'Low',
+          title: d.title,
+          recommendation: d.suggestion,
+          line: d.line,
+        }))
+      : [
+          {
+            category: 'Performance',
+            impact: 'Low' as const,
+            title: 'Verify RepaintBoundary isolation around animated subtrees',
+            recommendation:
+              'Wrap high-frequency animations or custom painters in RepaintBoundary and keep leaf widgets const.',
+            line: 1,
+          },
+        ];
+
+  const publishedEvents = tipsToStream.map((tip, idx) =>
+    publishIdeEvent(channel, 'performance_tip', {
+      filePath,
+      tipIndex: idx + 1,
+      totalTips: tipsToStream.length,
+      category: tip.category,
+      impact: tip.impact,
+      title: tip.title,
+      recommendation: tip.recommendation,
+      line: tip.line,
+      sourceClient: String(args.sourceClient ?? 'mcp-client').slice(0, 60),
+    })
+  );
+
+  return { channel, filePath, streamedCount: publishedEvents.length, events: publishedEvents };
+}
+
 export async function handleMcpJsonRpc(
   req: JsonRpcRequest,
   aiExecutor?: (toolName: string, args: Record<string, unknown>) => Promise<string | null>
@@ -324,13 +545,26 @@ export async function handleMcpJsonRpc(
             tools: { listChanged: false },
             resources: { subscribe: false, listChanged: false },
             prompts: { listChanged: false },
+            logging: {},
+            experimental: {
+              ideRealtimeStream: {
+                transport: 'sse',
+                endpoint: '/api/mcp/ide-stream',
+                events: [
+                  'code_suggestion',
+                  'null_safety_highlight',
+                  'performance_tip',
+                  'ide_ack',
+                ],
+              },
+            },
           },
           serverInfo: {
             name: MCP_SERVER_INFO.name,
             version: MCP_SERVER_INFO.version,
           },
           instructions:
-            'You are connected to MOMKEN Flutter Intelligence Engine. Always inspect Dart 3 null-safety, dispose lifecycles, async BuildContext mounted guards, and pub.dev compatibility before proposing Flutter code.',
+            'You are connected to MOMKEN Flutter Intelligence Engine. Always inspect Dart 3 null-safety, dispose lifecycles, async BuildContext mounted guards, pub.dev compatibility, and BLoC/Riverpod invariants. Use push_ide_code_suggestion, highlight_null_safety_issues, and stream_performance_tips to push live guidance directly into the developer editor.',
         },
       };
     }
@@ -338,6 +572,52 @@ export async function handleMcpJsonRpc(
     case 'notifications/initialized':
     case 'ping': {
       return { jsonrpc: '2.0', id, result: {} };
+    }
+
+    case 'notifications/ide/pushSuggestion': {
+      const p = req.params ?? {};
+      const channel = sanitizeChannelId(p.channel ? String(p.channel) : 'default');
+      const filePath = String(p.filePath ?? 'lib/main.dart').slice(0, 260);
+      const replacementCode = String(p.replacementCode ?? '').slice(0, 32000);
+      if (!replacementCode.trim()) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'replacementCode is required.' },
+        };
+      }
+      const event = publishIdeEvent(channel, 'code_suggestion', {
+        filePath,
+        startLine: Math.max(1, Number(p.startLine ?? 1) || 1),
+        endLine: Math.max(1, Number(p.endLine ?? p.startLine ?? 1) || 1),
+        title: String(p.title ?? 'LLM Suggested Improvement').slice(0, 160),
+        rationale: String(p.rationale ?? 'Suggested via connected MCP model.').slice(0, 600),
+        replacementCode,
+        statePattern:
+          p.statePattern === 'bloc' || p.statePattern === 'riverpod' ? p.statePattern : 'general',
+        sourceClient: String(p.sourceClient ?? 'mcp-notification').slice(0, 60),
+      });
+      return { jsonrpc: '2.0', id, result: { accepted: true, eventId: event.eventId, seq: event.seq } };
+    }
+
+    case 'notifications/ide/highlightNullSafety': {
+      const p = req.params ?? {};
+      const { event, issues } = emitNullSafetyHighlight(p);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { accepted: true, eventId: event.eventId, seq: event.seq, issueCount: issues.length },
+      };
+    }
+
+    case 'notifications/ide/streamPerformanceTips': {
+      const p = req.params ?? {};
+      const streamed = emitStreamedPerformanceTips(p);
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { accepted: true, streamedCount: streamed.streamedCount, channel: streamed.channel },
+      };
     }
 
     case 'tools/list': {
@@ -469,6 +749,173 @@ export async function handleMcpJsonRpc(
                 ),
               },
             ],
+          },
+        };
+      }
+
+      if (toolName === 'push_ide_code_suggestion') {
+        const replacementCode = String(args.replacementCode ?? '').slice(0, 32000);
+        const filePath = String(args.filePath ?? 'lib/main.dart').slice(0, 260);
+        const title = String(args.title ?? '').slice(0, 160);
+        if (!replacementCode.trim() || !title.trim()) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: 'filePath, title, and replacementCode are required.' },
+          };
+        }
+        const channel = sanitizeChannelId(args.channel ? String(args.channel) : 'default');
+        const event = publishIdeEvent(channel, 'code_suggestion', {
+          filePath,
+          startLine: Math.max(1, Number(args.startLine ?? 1) || 1),
+          endLine: Math.max(1, Number(args.endLine ?? args.startLine ?? 1) || 1),
+          title,
+          rationale: String(args.rationale ?? 'Suggested by connected MCP model').slice(0, 600),
+          replacementCode,
+          originalSnippet: args.originalSnippet ? String(args.originalSnippet).slice(0, 8000) : undefined,
+          statePattern:
+            args.statePattern === 'bloc' || args.statePattern === 'riverpod'
+              ? args.statePattern
+              : 'general',
+          sourceClient: String(args.sourceClient ?? 'mcp-llm-client').slice(0, 60),
+        });
+
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(
+                  {
+                    pushed: true,
+                    channel,
+                    eventId: event.eventId,
+                    seq: event.seq,
+                    filePath,
+                    title,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          },
+        };
+      }
+
+      if (toolName === 'highlight_null_safety_issues') {
+        const dartCode = String(args.dartCode ?? '');
+        if (!dartCode.trim()) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: 'dartCode is required.' },
+          };
+        }
+        const { event, issues, filePath, channel } = emitNullSafetyHighlight(args);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(
+                  {
+                    broadcasted: true,
+                    channel,
+                    eventId: event.eventId,
+                    filePath,
+                    nullSafetyIssuesCount: issues.length,
+                    issues,
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          },
+        };
+      }
+
+      if (toolName === 'stream_performance_tips') {
+        const widgetCode = String(args.widgetCode ?? args.dartCode ?? '');
+        if (!widgetCode.trim()) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: 'widgetCode is required.' },
+          };
+        }
+        const streamed = emitStreamedPerformanceTips(args);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(
+                  {
+                    streamed: true,
+                    channel: streamed.channel,
+                    filePath: streamed.filePath,
+                    tipsStreamed: streamed.streamedCount,
+                    tips: streamed.events.map((e) => e.payload),
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          },
+        };
+      }
+
+      if (toolName === 'analyze_flutter_project') {
+        const pubspecYaml = String(args.pubspecYaml ?? '');
+        if (!pubspecYaml.trim()) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: 'pubspecYaml is required.' },
+          };
+        }
+        const filesMap = normalizeFilesMap(args.files);
+        if (Object.keys(filesMap).length === 0 && typeof args.dartCode === 'string') {
+          filesMap[String(args.filePath ?? 'lib/main.dart')] = String(args.dartCode);
+        }
+        const pattern =
+          args.pattern === 'bloc' || args.pattern === 'riverpod' ? args.pattern : 'auto';
+        const report = analyzeFlutterProject(filesMap, pubspecYaml, pattern);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(report, null, 2) }],
+          },
+        };
+      }
+
+      if (toolName === 'check_architecture_compliance') {
+        const filesMap = normalizeFilesMap(args.files);
+        if (Object.keys(filesMap).length === 0) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: 'files map (path -> source code) is required.' },
+          };
+        }
+        const pattern =
+          args.pattern === 'bloc' || args.pattern === 'riverpod' ? args.pattern : 'auto';
+        const compliance = checkBlocAndRiverpodCompliance(filesMap, pattern);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(compliance, null, 2) }],
           },
         };
       }
@@ -630,11 +1077,11 @@ export async function handleMcpJsonRpc(
 export function generateStandaloneMcpServerScript(remoteOrigin: string): string {
   return `#!/usr/bin/env node
 /**
- * MOMKEN Flutter Intelligence Engine — Local IDE Stdio MCP Bridge
+ * MOMKEN Flutter Intelligence Engine — Local IDE Stdio MCP Bridge (OAuth 2.1 Bearer Auth)
  * Compatible with Cursor, VS Code MCP, Claude Desktop, Windsurf, and Zed.
  *
  * Usage:
- *   node momken-flutter-mcp.mjs --workspace /path/to/your/flutter_project
+ *   MOMKEN_MCP_TOKEN="<oauth_access_token>" node momken-flutter-mcp.mjs --workspace /path/to/flutter_project
  */
 
 import fs from 'node:fs';
@@ -646,13 +1093,39 @@ const WORKSPACE_DIR = workspaceArgIdx !== -1 && process.argv[workspaceArgIdx + 1
   ? path.resolve(process.argv[workspaceArgIdx + 1])
   : process.cwd();
 
+const tokenArgIdx = process.argv.indexOf('--token');
+const MCP_BEARER_TOKEN = tokenArgIdx !== -1 && process.argv[tokenArgIdx + 1]
+  ? process.argv[tokenArgIdx + 1]
+  : (process.env.MOMKEN_MCP_TOKEN || '');
+
+const channelArgIdx = process.argv.indexOf('--channel');
+const IDE_CHANNEL = channelArgIdx !== -1 && process.argv[channelArgIdx + 1]
+  ? process.argv[channelArgIdx + 1]
+  : (process.env.MOMKEN_IDE_CHANNEL || 'default');
+
 const REMOTE_API = process.env.MOMKEN_MCP_ENDPOINT || '${remoteOrigin}/api/mcp';
+const IDE_STREAM_API = process.env.MOMKEN_IDE_STREAM || '${remoteOrigin}/api/mcp/ide-stream';
+
+if (!MCP_BEARER_TOKEN) {
+  process.stderr.write('[MOMKEN MCP] Warning: MOMKEN_MCP_TOKEN is not set. Authorize an OAuth 2.1 token at ${remoteOrigin}/oauth/authorize before invoking remote tools.\\n');
+}
 
 const LOCAL_TOOLS = [
   {
     name: 'inspect_local_flutter_project',
     description: 'Reads local pubspec.yaml, analysis_options.yaml, and lib/ directory tree from the active workspace.',
     inputSchema: { type: 'object', properties: {}, required: [] }
+  },
+  {
+    name: 'analyze_local_project_architecture',
+    description: 'Scans local lib/ Dart files and pubspec.yaml for outdated/conflicting packages and BLoC/Riverpod architectural compliance.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', description: 'auto | riverpod | bloc' }
+      },
+      required: []
+    }
   },
   {
     name: 'audit_local_dart_file',
@@ -672,33 +1145,73 @@ function safeReadWorkspaceFile(relPath) {
   if (!resolved.startsWith(WORKSPACE_DIR + path.sep) && resolved !== WORKSPACE_DIR) {
     throw new Error('Access denied outside workspace root');
   }
+  const stat = fs.lstatSync(resolved);
+  if (stat.isSymbolicLink()) {
+    throw new Error('Refusing symlink outside workspace boundary');
+  }
   return fs.readFileSync(resolved, 'utf8');
 }
 
 function listDartFiles(dir, depth = 0) {
-  if (depth > 4 || !fs.existsSync(dir)) return [];
+  if (depth > 5 || !fs.existsSync(dir)) return [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   let files = [];
   for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name === 'build') continue;
+    if (entry.name.startsWith('.') || entry.name === 'build' || entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files = files.concat(listDartFiles(full, depth + 1));
     } else if (entry.name.endsWith('.dart')) {
-      files.push(path.relative(WORKSPACE_DIR, full));
+      files.push(path.relative(WORKSPACE_DIR, full).replace(/\\\\/g, '/'));
     }
   }
   return files;
 }
 
 async function forwardToRemote(req) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (MCP_BEARER_TOKEN) {
+    headers['Authorization'] = 'Bearer ' + MCP_BEARER_TOKEN;
+  }
   const res = await fetch(REMOTE_API, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(req),
   });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('OAuth 2.1 authorization required (HTTP ' + res.status + '). Set MOMKEN_MCP_TOKEN.');
+  }
   return res.json();
 }
+
+// Subscribe to live IDE stream notifications on stderr so editor bridge stays informed without polluting stdout JSON-RPC
+async function subscribeIdeUpdates() {
+  if (!process.argv.includes('--watch-ide') || !MCP_BEARER_TOKEN) return;
+  try {
+    const res = await fetch(IDE_STREAM_API + '?channel=' + encodeURIComponent(IDE_CHANNEL), {
+      headers: {
+        Accept: 'text/event-stream',
+        Authorization: 'Bearer ' + MCP_BEARER_TOKEN,
+      },
+    });
+    if (!res.body || !res.ok) return;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      for (const line of chunk.split('\\n')) {
+        if (line.startsWith('data: ')) {
+          process.stderr.write('[MOMKEN IDE PUSH] ' + line.slice(6) + '\\n');
+        }
+      }
+    }
+  } catch {
+    // Non-fatal in stdio mode
+  }
+}
+void subscribeIdeUpdates();
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
 
@@ -727,7 +1240,7 @@ rl.on('line', async (line) => {
       const pubspec = fs.existsSync(path.join(WORKSPACE_DIR, 'pubspec.yaml'))
         ? safeReadWorkspaceFile('pubspec.yaml')
         : 'pubspec.yaml not found';
-      const dartFiles = listDartFiles(path.join(WORKSPACE_DIR, 'lib')).slice(0, 120);
+      const dartFiles = listDartFiles(path.join(WORKSPACE_DIR, 'lib')).slice(0, 150);
       process.stdout.write(JSON.stringify({
         jsonrpc: '2.0',
         id: req.id ?? null,
@@ -735,6 +1248,32 @@ rl.on('line', async (line) => {
           content: [{ type: 'text', text: JSON.stringify({ workspace: WORKSPACE_DIR, dartFiles, pubspec }, null, 2) }]
         }
       }) + '\\n');
+      return;
+    }
+
+    if (req.method === 'tools/call' && req.params?.name === 'analyze_local_project_architecture') {
+      const pubspecYaml = fs.existsSync(path.join(WORKSPACE_DIR, 'pubspec.yaml'))
+        ? safeReadWorkspaceFile('pubspec.yaml')
+        : '';
+      const dartPaths = listDartFiles(path.join(WORKSPACE_DIR, 'lib')).slice(0, 120);
+      const files = {};
+      for (const rel of dartPaths) {
+        files[rel] = safeReadWorkspaceFile(rel).slice(0, 32000);
+      }
+      const remote = await forwardToRemote({
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        method: 'tools/call',
+        params: {
+          name: 'analyze_flutter_project',
+          arguments: {
+            files,
+            pubspecYaml,
+            pattern: req.params?.arguments?.pattern || 'auto',
+          }
+        }
+      });
+      process.stdout.write(JSON.stringify(remote) + '\\n');
       return;
     }
 

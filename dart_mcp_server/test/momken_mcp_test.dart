@@ -8,7 +8,7 @@ void main() {
   group('PubspecAnalyzer', () {
     const analyzer = PubspecAnalyzer();
 
-    test('flags unpinned any constraint and missing strict lints', () {
+    test('flags unpinned any constraint, outdated packages, and state engine conflicts', () {
       final result = analyzer.analyze('''
 name: sample_wallet
 version: 1.0.0
@@ -17,6 +17,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_riverpod: ^2.3.0
+  flutter_bloc: ^8.1.3
   dio: any
 ''');
 
@@ -24,6 +26,32 @@ dependencies:
       expect(rules, contains('pubspec_require_dart3_sdk'));
       expect(rules, contains('pubspec_avoid_any_constraint'));
       expect(rules, contains('pubspec_missing_strict_lints'));
+      expect(rules, contains('pubspec_outdated_package'));
+      expect(rules, contains('pubspec_conflicting_state_management'));
+      expect(result.outdatedPackages.length, greaterThanOrEqualTo(2));
+      expect(result.conflictingPackages, isNotEmpty);
+    });
+  });
+
+  group('ArchitectureComplianceChecker', () {
+    const checker = ArchitectureComplianceChecker();
+
+    test('detects BLoC BuildContext leaks and missing transformers', () {
+      final report = checker.checkSources(<String, String>{
+        'lib/features/auth/bloc/auth_bloc.dart': '''
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+class AuthState {}
+class AuthBloc extends Bloc<Object, AuthState> {
+  AuthBloc() : super(AuthState());
+}
+''',
+      }, pattern: 'bloc');
+
+      final ruleIds = report.violations.map((v) => v.ruleId).toSet();
+      expect(ruleIds, contains('bloc_no_ui_or_build_context'));
+      expect(ruleIds, contains('bloc_specify_concurrency_transformer'));
+      expect(ruleIds, contains('bloc_immutable_sealed_states'));
     });
   });
 
@@ -95,9 +123,11 @@ Widget build(BuildContext context) {
     });
   });
 
-  group('MomkenFlutterMcpServer JSON-RPC', () {
-    test('handles initialize, tools/list, and tools/call', () async {
+  group('MomkenFlutterMcpServer JSON-RPC & Real-Time IDE Channel', () {
+    test('handles initialize, boilerplate generation, and real-time IDE push notifications', () async {
       final server = MomkenFlutterMcpServer(workspaceRoot: Directory.current.path);
+      final emitted = <IdeRealtimeNotification>[];
+      final sub = server.ideChannel.stream.listen(emitted.add);
 
       final initRes = await server.handleRequest(
         const JsonRpcRequest(jsonrpc: '2.0', id: 1, method: 'initialize'),
@@ -105,10 +135,33 @@ Widget build(BuildContext context) {
       expect(initRes.error, isNull);
       expect(initRes.result!['protocolVersion'], equals(mcpProtocolVersion));
 
-      final callRes = await server.handleRequest(
+      final pushRes = await server.handleRequest(
         const JsonRpcRequest(
           jsonrpc: '2.0',
           id: 2,
+          method: 'tools/call',
+          params: <String, Object?>{
+            'name': 'push_ide_code_suggestion',
+            'arguments': <String, Object?>{
+              'filePath': 'lib/features/checkout/checkout_page.dart',
+              'startLine': 45,
+              'endLine': 45,
+              'title': 'Use wide-gamut withValues',
+              'replacementCode': 'color: Colors.blue.withValues(alpha: 0.2),',
+            },
+          },
+        ),
+      );
+      expect(pushRes.error, isNull);
+
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(emitted.length, equals(1));
+      expect(emitted.first.method, equals('notifications/momken/codeSuggestion'));
+
+      final callRes = await server.handleRequest(
+        const JsonRpcRequest(
+          jsonrpc: '2.0',
+          id: 3,
           method: 'tools/call',
           params: <String, Object?>{
             'name': 'generate_architecture_boilerplate',
@@ -124,6 +177,9 @@ Widget build(BuildContext context) {
       final payload = jsonDecode((content.first as Map<String, Object?>)['text'] as String)
           as Map<String, Object?>;
       expect(payload['featureSnake'], equals('invoices'));
+
+      await sub.cancel();
+      await server.ideChannel.dispose();
     });
   });
 }

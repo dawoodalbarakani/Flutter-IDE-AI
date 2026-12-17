@@ -1,14 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Menu, X } from 'lucide-react';
+import type { OAuthSessionCredentials } from '@/lib/browser-pkce';
 import McpOverviewPanel from './McpOverviewPanel';
 import IdeLiveBridge, { IdeWorkspaceViewMode } from './IdeLiveBridge';
 import McpToolsConsole from './McpToolsConsole';
 import PubDevExplorer from './PubDevExplorer';
 import ProductionChecklistView from './ProductionChecklistView';
 import ConnectIdeModal from './ConnectIdeModal';
+import CommandPaletteModal from './CommandPaletteModal';
 
 export type WorkbenchTab = 'overview' | 'ide' | 'mcp' | 'pubdev' | 'production';
 
@@ -20,18 +22,80 @@ const NAV_ITEMS: Array<{ id: WorkbenchTab; label: string }> = [
   { id: 'production', label: 'Production' },
 ];
 
+const VALID_TABS = new Set<WorkbenchTab>(['overview', 'ide', 'mcp', 'pubdev', 'production']);
+
 export default function WorkbenchShell() {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('overview');
   const [ideViewMode, setIdeViewMode] = useState<IdeWorkspaceViewMode>('split');
+  const [requestedPresetId, setRequestedPresetId] = useState<string | null>(null);
+  const [requestedToolName, setRequestedToolName] = useState<string | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [oauthSession, setOauthSession] = useState<OAuthSessionCredentials | null>(null);
 
-  const handleTabSelect = (tab: WorkbenchTab, mode?: IdeWorkspaceViewMode) => {
+  // Sync URL hash <-> tab state and global Cmd/Ctrl+K command palette shortcut
+  useEffect(() => {
+    const syncFromHash = () => {
+      const hash = window.location.hash.replace('#', '') as WorkbenchTab;
+      if (VALID_TABS.has(hash)) {
+        setActiveTab(hash);
+      }
+    };
+    syncFromHash();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+
+    window.addEventListener('hashchange', syncFromHash);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', syncFromHash);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const handleTabSelect = (tab: WorkbenchTab, mode?: IdeWorkspaceViewMode, presetId?: string) => {
     if (mode) {
       setIdeViewMode(mode);
     }
+    if (presetId) {
+      setRequestedPresetId(presetId);
+    }
     setActiveTab(tab);
     setMobileMenuOpen(false);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', `#${tab}`);
+    }
+  };
+
+  const handleSelectMcpTool = (toolName: string) => {
+    setRequestedToolName(toolName);
+    handleTabSelect('mcp');
+  };
+
+  const handleRevokeOAuth = async () => {
+    const current = oauthSession;
+    setOauthSession(null);
+    if (!current) return;
+    try {
+      await fetch('/api/mcp/oauth/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: current.accessToken }),
+      });
+      await fetch('/api/mcp/oauth/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: current.refreshToken }),
+      });
+    } catch {
+      // Best-effort revocation
+    }
   };
 
   return (
@@ -135,12 +199,29 @@ export default function WorkbenchShell() {
               <McpOverviewPanel
                 onNavigateTab={handleTabSelect}
                 onOpenConnectModal={() => setConnectOpen(true)}
+                onOpenCommandPalette={() => setPaletteOpen(true)}
               />
             )}
             {activeTab === 'ide' && (
-              <IdeLiveBridge viewMode={ideViewMode} onChangeViewMode={setIdeViewMode} />
+              <IdeLiveBridge
+                viewMode={ideViewMode}
+                onChangeViewMode={setIdeViewMode}
+                requestedPresetId={requestedPresetId}
+                accessToken={oauthSession?.accessToken ?? null}
+                oauthScopes={oauthSession?.scopes ?? []}
+                onAuthorized={setOauthSession}
+                onRevokeOAuth={handleRevokeOAuth}
+              />
             )}
-            {activeTab === 'mcp' && <McpToolsConsole />}
+            {activeTab === 'mcp' && (
+              <McpToolsConsole
+                requestedToolName={requestedToolName}
+                accessToken={oauthSession?.accessToken ?? null}
+                oauthScopes={oauthSession?.scopes ?? []}
+                onAuthorized={setOauthSession}
+                onRevokeOAuth={handleRevokeOAuth}
+              />
+            )}
             {activeTab === 'pubdev' && <PubDevExplorer />}
             {activeTab === 'production' && <ProductionChecklistView />}
           </motion.div>
@@ -150,8 +231,15 @@ export default function WorkbenchShell() {
       {/* Quiet Footer */}
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-[1320px] flex-col justify-between gap-2 px-4 py-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:px-6 lg:px-8">
-          <span>MOMKEN Flutter Intelligence Engine · Model Context Protocol Server</span>
-          <div className="flex items-center gap-4">
+          <span>MOMKEN Flutter Intelligence Engine · MCP OAuth 2.1 Server</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="font-medium text-slate-700 hover:text-sky-800 hover:underline"
+            >
+              Quick Jump (Ctrl+K)
+            </button>
             <button
               type="button"
               onClick={() => setConnectOpen(true)}
@@ -170,7 +258,19 @@ export default function WorkbenchShell() {
         </div>
       </footer>
 
-      <ConnectIdeModal open={connectOpen} onClose={() => setConnectOpen(false)} />
+      <ConnectIdeModal
+        open={connectOpen}
+        onClose={() => setConnectOpen(false)}
+        accessToken={oauthSession?.accessToken ?? null}
+      />
+
+      <CommandPaletteModal
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigateTab={handleTabSelect}
+        onSelectMcpTool={handleSelectMcpTool}
+        onOpenConnectModal={() => setConnectOpen(true)}
+      />
     </div>
   );
 }

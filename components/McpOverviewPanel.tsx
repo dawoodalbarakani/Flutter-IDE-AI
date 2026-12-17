@@ -7,23 +7,31 @@ import {
   Copy,
   FolderTree,
   Layers,
+  Package,
+  Search,
   ShieldCheck,
+  Smartphone,
+  Stethoscope,
   Terminal,
 } from 'lucide-react';
 import { ARCHITECTURAL_BLUEPRINTS } from '@/lib/flutter-knowledge';
 import type { IdeWorkspaceViewMode } from './IdeLiveBridge';
+import type { WorkbenchTab } from './WorkbenchShell';
 
 interface McpOverviewPanelProps {
   onNavigateTab: (
-    tab: 'overview' | 'ide' | 'mcp' | 'pubdev' | 'production',
-    mode?: IdeWorkspaceViewMode
+    tab: WorkbenchTab,
+    mode?: IdeWorkspaceViewMode,
+    presetId?: string
   ) => void;
   onOpenConnectModal: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 export default function McpOverviewPanel({
   onNavigateTab,
   onOpenConnectModal,
+  onOpenCommandPalette,
 }: McpOverviewPanelProps) {
   const [selectedBlueprintId, setSelectedBlueprintId] = useState(ARCHITECTURAL_BLUEPRINTS[0].id);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -86,40 +94,55 @@ export default function McpOverviewPanel({
               <Terminal className="h-4 w-4 text-slate-600" />
               <span>Inspect MCP Protocol</span>
             </button>
-            <button
-              type="button"
-              onClick={onOpenConnectModal}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 text-sm font-medium text-sky-800 underline-offset-4 hover:underline"
-            >
-              <span>Download Stdio Bridge</span>
-            </button>
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+              >
+                <Search className="h-3.5 w-3.5 text-slate-500" />
+                <span>Quick Jump (Ctrl+K)</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Right Architectural Schematic */}
+        {/* Right Interactive Architectural Schematic */}
         <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-950 p-6 text-slate-100 lg:col-span-5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3.5">
             <span className="font-mono text-xs font-medium text-slate-300">
               MCP Runtime Topology
             </span>
-            <span className="font-mono text-xs text-sky-400">JSON-RPC 2.0 · 2024-11-05</span>
+            <span className="font-mono text-xs text-sky-400">OAuth 2.1 PKCE · JSON-RPC 2.0</span>
           </div>
 
           <div className="my-5 space-y-3">
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs font-medium text-slate-400">01. Connected AI Clients</div>
-              <div className="mt-1 font-mono text-xs text-slate-100">
-                Cursor · VS Code Copilot · Claude Desktop · Windsurf
+            <button
+              type="button"
+              onClick={onOpenConnectModal}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 text-left transition-colors hover:border-sky-700 hover:bg-slate-900"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+                <span>01. Connected AI Clients</span>
+                <span className="text-sky-400">Configure →</span>
               </div>
-            </div>
+              <div className="mt-1 font-mono text-xs text-slate-100">
+                ChatGPT OAuth 2.1 · Cursor · VS Code · Claude Desktop
+              </div>
+            </button>
 
             <div className="flex items-center justify-center text-xs font-mono text-slate-500">
-              ↓ stdio bridge (momken-flutter-mcp.mjs) / HTTP + SSE (/api/mcp)
+              ↓ Bearer JWT / stdio bridge (momken-flutter-mcp.mjs)
             </div>
 
-            <div className="rounded-lg border border-sky-800/70 bg-sky-950/40 p-3.5">
-              <div className="text-xs font-medium text-sky-300">
-                02. MOMKEN Flutter Intelligence Core
+            <button
+              type="button"
+              onClick={() => onNavigateTab('mcp')}
+              className="w-full rounded-lg border border-sky-800/70 bg-sky-950/40 p-3.5 text-left transition-colors hover:border-sky-500 hover:bg-sky-950/70"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-sky-300">
+                <span>02. MOMKEN Flutter Intelligence Core</span>
+                <span>13 Tools →</span>
               </div>
               <div className="mt-1.5 grid grid-cols-2 gap-2 font-mono text-xs text-slate-200">
                 <span>· Dart 3 AST Rules</span>
@@ -127,22 +150,36 @@ export default function McpOverviewPanel({
                 <span>· Live pub.dev Index</span>
                 <span>· Production Gates</span>
               </div>
-            </div>
+            </button>
 
             <div className="flex items-center justify-center text-xs font-mono text-slate-500">
-              ↓ Real-time inline diagnostics &amp; quick-fix patches
+              ↓ Real-time SSE patches &amp; architecture scans
             </div>
 
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs font-medium text-slate-400">03. Local Flutter Workspace</div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('ide', 'project')}
+              className="w-full rounded-lg border border-slate-800 bg-slate-900/70 p-3.5 text-left transition-colors hover:border-emerald-700 hover:bg-slate-900"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-400">
+                <span>03. Local Flutter Workspace</span>
+                <span className="text-emerald-400">Inspect Tree →</span>
+              </div>
               <div className="mt-1 font-mono text-xs text-emerald-400">
                 pubspec.yaml · lib/features/** · test/** · android/ios
               </div>
-            </div>
+            </button>
           </div>
 
-          <div className="border-t border-slate-800 pt-3 text-xs text-slate-400">
-            Zero telemetry bloat · Strict workspace boundary validation
+          <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400">
+            <span>Zero telemetry bloat · Workspace boundary isolation</span>
+            <button
+              type="button"
+              onClick={onOpenConnectModal}
+              className="font-medium text-sky-400 hover:underline"
+            >
+              Setup Bridge
+            </button>
           </div>
         </div>
       </section>
@@ -150,10 +187,10 @@ export default function McpOverviewPanel({
       {/* Full-width 4-Column Capability Strip */}
       <section className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
         <div className="p-5">
-          <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">8</div>
+          <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">13</div>
           <div className="mt-1 text-sm font-semibold text-slate-800">MCP Engineering Tools</div>
           <p className="mt-1 text-xs text-slate-500">
-            Static auditing, state codegen, pub.dev lookup, widget profiling, and test suites.
+            Project scans, IDE live push, static auditing, state codegen, and pub.dev lookups.
           </p>
         </div>
         <div className="p-5">
@@ -177,6 +214,89 @@ export default function McpOverviewPanel({
             First-class Riverpod 2.6+ (@riverpod) and flutter_bloc 9.x architectural governance.
           </p>
         </div>
+      </section>
+
+      {/* Interactive Engineering Workflows */}
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => onNavigateTab('ide', 'diagnostics', 'leaky-checkout')}
+          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-sky-600 hover:bg-sky-50/30"
+        >
+          <div>
+            <Stethoscope className="h-5 w-5 text-sky-700" />
+            <h3 className="mt-3 font-display text-sm font-semibold text-slate-900">
+              Live Dart 3 Linter &amp; Diff Fix
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Inspect line-by-line diagnostics on Leaky Checkout and preview instant auto-fixes.
+            </p>
+          </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-sky-800">
+            <span>Audit Buffer</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('ide', 'simulator', 'riverpod-clean')}
+          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-sky-600 hover:bg-sky-50/30"
+        >
+          <div>
+            <Smartphone className="h-5 w-5 text-sky-700" />
+            <h3 className="mt-3 font-display text-sm font-semibold text-slate-900">
+              120Hz Interactive Simulator
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Preview iOS, Android, and iPad frames across loading, sealed error, and null states.
+            </p>
+          </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-sky-800">
+            <span>Launch Preview</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('pubdev')}
+          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-sky-600 hover:bg-sky-50/30"
+        >
+          <div>
+            <Package className="h-5 w-5 text-sky-700" />
+            <h3 className="mt-3 font-display text-sm font-semibold text-slate-900">
+              pub.dev &amp; pubspec Builder
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Query live package metadata, assemble dependencies, and catch conflicting packages.
+            </p>
+          </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-sky-800">
+            <span>Explore Packages</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('production')}
+          className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-sky-600 hover:bg-sky-50/30"
+        >
+          <div>
+            <ShieldCheck className="h-5 w-5 text-emerald-700" />
+            <h3 className="mt-3 font-display text-sm font-semibold text-slate-900">
+              Store Release Readiness
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Verify obfuscation, privacy manifests, isolate parsing, and export Markdown sign-off.
+            </p>
+          </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-sky-800">
+            <span>Open Release Gates</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
       </section>
 
       {/* State Management Matrix: Riverpod vs BLoC */}

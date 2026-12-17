@@ -7,10 +7,12 @@ import {
   Battery,
   CheckCircle2,
   Cpu,
+  Eye,
   Layers,
   Minus,
   Moon,
   Plus,
+  RectangleHorizontal,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -75,6 +77,8 @@ export default function FlutterDeviceSimulator({
   const [appState, setAppState] = useState<SimulatedAppState>('data');
   const [textScale, setTextScale] = useState<1 | 1.3 | 1.6>(1);
   const [showPerfOverlay, setShowPerfOverlay] = useState(true);
+  const [showSemanticsOverlay, setShowSemanticsOverlay] = useState(false);
+  const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [reloadNonce, setReloadNonce] = useState(0);
 
   // Interactive simulated Flutter screen states
@@ -194,11 +198,13 @@ export default function FlutterDeviceSimulator({
     textScale === 1 ? 'text-[12px]' : textScale === 1.3 ? 'text-[14px]' : 'text-[16px]';
 
   const frameWidthClass =
-    deviceId === 'ipad-mini'
-      ? 'w-full max-w-[440px]'
-      : deviceId === 'pixel-9-pro'
-        ? 'w-full max-w-[348px]'
-        : 'w-full max-w-[336px]';
+    orientation === 'landscape'
+      ? 'w-full max-w-[540px]'
+      : deviceId === 'ipad-mini'
+        ? 'w-full max-w-[440px]'
+        : deviceId === 'pixel-9-pro'
+          ? 'w-full max-w-[348px]'
+          : 'w-full max-w-[336px]';
 
   const renderTreeNodes = (node: WidgetTreeNode, depth = 0) => (
     <div key={node.id} className="space-y-1">
@@ -218,7 +224,7 @@ export default function FlutterDeviceSimulator({
         </div>
         {node.note && (
           <span
-            className={`shrink-0 truncate font-mono text-[11px] ${
+            className={`min-w-0 truncate text-right font-mono text-[11px] ${
               node.warning ? 'text-amber-700' : 'text-slate-500'
             }`}
           >
@@ -839,6 +845,33 @@ export default function FlutterDeviceSimulator({
             <Cpu className="h-3.5 w-3.5" />
             <span>Perf Overlay</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSemanticsOverlay((prev) => !prev)}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+              showSemanticsOverlay
+                ? 'border-sky-700 bg-sky-50 text-sky-800'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Semantics</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
+            aria-label={`Toggle device orientation (current: ${orientation})`}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+              orientation === 'landscape'
+                ? 'border-sky-700 bg-sky-50 text-sky-800'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <RectangleHorizontal className="h-3.5 w-3.5" />
+            <span>{orientation === 'portrait' ? 'Portrait' : 'Landscape'}</span>
+          </button>
         </div>
       </div>
 
@@ -936,8 +969,21 @@ export default function FlutterDeviceSimulator({
             )}
 
             {/* Simulated Flutter Body */}
-            <div className={`relative h-[370px] overflow-hidden ${surfaceBg}`}>
+            <div
+              className={`relative overflow-hidden ${surfaceBg} ${
+                orientation === 'landscape' ? 'h-[280px]' : 'h-[370px]'
+              }`}
+            >
               {renderDeviceScreenBody()}
+
+              {showSemanticsOverlay && (
+                <div className="pointer-events-none absolute inset-0 border-2 border-dashed border-sky-500/80 bg-sky-500/5 p-2">
+                  <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                    <span>SemanticsNode: Tap Targets ≥48dp</span>
+                    <span>Scale {textScale.toFixed(1)}x</span>
+                  </div>
+                </div>
+              )}
 
               {deviceSnackbar && (
                 <div className="absolute inset-x-3 bottom-3 rounded-lg bg-slate-950 px-3 py-2 text-xs font-medium text-white shadow-md">

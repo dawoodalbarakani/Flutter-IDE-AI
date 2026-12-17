@@ -5,8 +5,9 @@ import {
   MCP_TOOLS,
   validateDartPackageSlug,
 } from './mcp-protocol';
+import { clearIdeChannel, getIdeChannelHistory } from './ide-realtime-bus';
 
-test('MCP initialize returns protocol version and capabilities', async () => {
+test('MCP initialize returns protocol version and IDE realtime stream capabilities', async () => {
   const res = await handleMcpJsonRpc({
     jsonrpc: '2.0',
     id: 1,
@@ -16,12 +17,17 @@ test('MCP initialize returns protocol version and capabilities', async () => {
 
   assert.equal(res.id, 1);
   assert.equal(res.error, undefined);
-  const result = res.result as { protocolVersion: string; serverInfo: { name: string } };
+  const result = res.result as {
+    protocolVersion: string;
+    serverInfo: { name: string };
+    capabilities: { experimental?: { ideRealtimeStream?: { endpoint: string } } };
+  };
   assert.equal(result.protocolVersion, '2024-11-05');
   assert.equal(result.serverInfo.name, 'momken-flutter-intelligence-engine');
+  assert.equal(result.capabilities.experimental?.ideRealtimeStream?.endpoint, '/api/mcp/ide-stream');
 });
 
-test('MCP tools/list returns all 8 specialized Flutter engineering tools', async () => {
+test('MCP tools/list returns all 13 specialized Flutter engineering & IDE tools', async () => {
   const res = await handleMcpJsonRpc({
     jsonrpc: '2.0',
     id: 2,
@@ -30,8 +36,12 @@ test('MCP tools/list returns all 8 specialized Flutter engineering tools', async
 
   const result = res.result as { tools: Array<{ name: string }> };
   assert.equal(result.tools.length, MCP_TOOLS.length);
-  assert.equal(result.tools.some((t) => t.name === 'audit_flutter_code'), true);
-  assert.equal(result.tools.some((t) => t.name === 'query_pub_dev_package'), true);
+  assert.equal(result.tools.length, 13);
+  assert.equal(result.tools.some((t) => t.name === 'push_ide_code_suggestion'), true);
+  assert.equal(result.tools.some((t) => t.name === 'highlight_null_safety_issues'), true);
+  assert.equal(result.tools.some((t) => t.name === 'stream_performance_tips'), true);
+  assert.equal(result.tools.some((t) => t.name === 'analyze_flutter_project'), true);
+  assert.equal(result.tools.some((t) => t.name === 'check_architecture_compliance'), true);
 });
 
 test('MCP tools/call audit_flutter_code detects issues and applies autoFix', async () => {
@@ -53,6 +63,101 @@ test('MCP tools/call audit_flutter_code detects issues and applies autoFix', asy
   assert.equal(parsed.totalIssues >= 1, true);
   assert.equal(parsed.quickFixesApplied, 1);
   assert.equal(parsed.suggestedCode.includes('.withValues(alpha: 0.2)'), true);
+});
+
+test('MCP real-time IDE tools push code suggestions, null safety highlights, and performance tips onto channel', async () => {
+  const channel = 'test-mcp-ide-channel';
+  clearIdeChannel(channel);
+
+  const pushRes = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 10,
+    method: 'tools/call',
+    params: {
+      name: 'push_ide_code_suggestion',
+      arguments: {
+        channel,
+        filePath: 'lib/features/checkout/checkout_page.dart',
+        startLine: 45,
+        endLine: 45,
+        title: 'Use wide-gamut withValues',
+        rationale: 'Deprecated withOpacity loses alpha precision',
+        replacementCode: 'color: Colors.skyBlue.withValues(alpha: 0.15),',
+      },
+    },
+  });
+  assert.equal(pushRes.error, undefined);
+
+  const nsRes = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 11,
+    method: 'tools/call',
+    params: {
+      name: 'highlight_null_safety_issues',
+      arguments: {
+        channel,
+        filePath: 'lib/features/checkout/checkout_page.dart',
+        dartCode: 'final x = couponCode!;\ndynamic payload = {};',
+      },
+    },
+  });
+  assert.equal(nsRes.error, undefined);
+
+  const perfRes = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 12,
+    method: 'tools/call',
+    params: {
+      name: 'stream_performance_tips',
+      arguments: {
+        channel,
+        filePath: 'lib/features/checkout/checkout_page.dart',
+        widgetCode: 'ListView.builder(shrinkWrap: true, itemBuilder: (_, __) => const SizedBox())',
+      },
+    },
+  });
+  assert.equal(perfRes.error, undefined);
+
+  const history = getIdeChannelHistory(channel);
+  assert.equal(history.length >= 3, true);
+  assert.equal(history.some((e) => e.type === 'code_suggestion'), true);
+  assert.equal(history.some((e) => e.type === 'null_safety_highlight'), true);
+  assert.equal(history.some((e) => e.type === 'performance_tip'), true);
+});
+
+test('MCP analyze_flutter_project inspects lib/ files, outdated pubspec packages, and BLoC/Riverpod compliance', async () => {
+  const res = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 15,
+    method: 'tools/call',
+    params: {
+      name: 'analyze_flutter_project',
+      arguments: {
+        files: {
+          'lib/features/orders/domain/order.dart': "import 'package:flutter/material.dart';\nclass Order {}",
+          'lib/features/orders/presentation/orders_controller.dart':
+            "import 'package:riverpod_annotation/riverpod_annotation.dart';\n@riverpod\nclass OrdersController extends _$OrdersController {}",
+        },
+        pubspecYaml: `
+name: shop_app
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.2.0
+  flutter_bloc: ^8.1.0
+`,
+      },
+    },
+  });
+
+  assert.equal(res.error, undefined);
+  const result = res.result as { content: Array<{ text: string }> };
+  const parsed = JSON.parse(result.content[0].text);
+  assert.equal(parsed.libScan.features.includes('orders'), true);
+  assert.equal(parsed.pubspecAudit.outdatedPackages.length >= 2, true);
+  assert.equal(parsed.pubspecAudit.conflictingPackages.length >= 1, true);
 });
 
 test('MCP resources/read returns clean architecture blueprint markdown', async () => {

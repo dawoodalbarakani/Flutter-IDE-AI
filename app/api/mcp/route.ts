@@ -11,36 +11,89 @@ import {
   listActiveSessions,
   touchMcpSession,
 } from '@/lib/mcp-sessions';
+import { McpOAuthScope, verifyAccessToken } from '@/lib/mcp-oauth';
+import { getPublicOrigin } from '@/lib/mcp-origin';
 import { runFlutterAiReasoning } from '@/lib/gemini';
 
-const PUBLIC_MCP_CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, Authorization',
-  'Access-Control-Expose-Headers': 'Mcp-Session-Id',
-};
+function getSameOriginCorsHeaders(req: NextRequest): Record<string, string> {
+  const publicOrigin = getPublicOrigin(req);
+  const reqOrigin = req.headers.get('origin');
+  const allowedOrigin =
+    reqOrigin && (reqOrigin === publicOrigin || reqOrigin === req.nextUrl.origin)
+      ? reqOrigin
+      : publicOrigin;
 
-function getPublicOrigin(req: NextRequest): string {
-  const configured = process.env.APP_URL;
-  if (configured && configured !== 'MY_APP_URL') {
-    return configured.replace(/\/+$/, '');
-  }
-  return req.nextUrl.origin;
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, Authorization',
+    'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate',
+    Vary: 'Origin',
+  };
 }
 
-export async function OPTIONS() {
+function unauthorizedResponse(
+  req: NextRequest,
+  status: 401 | 403,
+  error: string,
+  description: string,
+  requiredScope?: McpOAuthScope
+) {
+  const origin = getPublicOrigin(req);
+  const scopeStr = requiredScope ?? 'mcp:tools mcp:resources mcp:ide';
+  const wwwAuth =
+    status === 403
+      ? `Bearer error="${error}", scope="${scopeStr}", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+      : `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource", scope="${scopeStr}"`;
+
+  return NextResponse.json(
+    {
+      error,
+      error_description: description,
+      oauth_protected_resource: `${origin}/.well-known/oauth-protected-resource`,
+      oauth_authorization_server: `${origin}/.well-known/oauth-authorization-server`,
+    },
+    {
+      status,
+      headers: {
+        ...getSameOriginCorsHeaders(req),
+        'WWW-Authenticate': wwwAuth,
+        'Cache-Control': 'no-store',
+      },
+    }
+  );
+}
+
+function requiredScopeForMethod(method: string): McpOAuthScope | undefined {
+  if (method.startsWith('tools/')) return 'mcp:tools';
+  if (method.startsWith('resources/')) return 'mcp:resources';
+  if (method.startsWith('notifications/ide/')) return 'mcp:ide';
+  return undefined;
+}
+
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: PUBLIC_MCP_CORS_HEADERS,
+    headers: getSameOriginCorsHeaders(req),
   });
 }
 
 export async function GET(req: NextRequest) {
+  const auth = verifyAccessToken(req.headers.get('authorization'));
+  if (!auth.ok) {
+    return unauthorizedResponse(req, auth.status, auth.error, auth.description);
+  }
+
   const accept = req.headers.get('accept') ?? '';
   const origin = getPublicOrigin(req);
+  const corsHeaders = getSameOriginCorsHeaders(req);
 
   if (accept.includes('text/event-stream')) {
-    const session = createMcpSession('sse-external-client', MCP_SERVER_INFO.protocolVersion);
+    const session = createMcpSession(
+      'oauth-sse-client',
+      MCP_SERVER_INFO.protocolVersion,
+      auth.claims.clientId
+    );
     const encoder = new TextEncoder();
     let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -52,7 +105,9 @@ export async function GET(req: NextRequest) {
           encoder.encode(
             `event: serverInfo\ndata: ${JSON.stringify({
               ...MCP_SERVER_INFO,
-              authMode: 'none',
+              authMode: 'oauth2',
+              clientId: auth.claims.clientId,
+              scopes: auth.claims.scopes,
               sessionId: session.sessionId,
               toolsCount: MCP_TOOLS.length,
             })}\n\n`
@@ -83,7 +138,7 @@ export async function GET(req: NextRequest) {
 
     return new NextResponse(stream, {
       headers: {
-        ...PUBLIC_MCP_CORS_HEADERS,
+        ...corsHeaders,
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
@@ -95,20 +150,30 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       server: MCP_SERVER_INFO,
-      authMode: 'none',
-      authRequired: false,
+      authMode: 'oauth2',
+      authRequired: true,
+      clientId: auth.claims.clientId,
+      scopes: auth.claims.scopes,
       transport: ['streamable-http', 'sse', 'stdio-bridge', 'dart-3-stdio'],
       endpoint: `${origin}/api/mcp`,
       registrationEndpoint: `${origin}/api/mcp/register`,
       discoveryEndpoint: `${origin}/.well-known/oauth-protected-resource`,
+      authorizationServerMetadata: `${origin}/.well-known/oauth-authorization-server`,
       toolsCount: MCP_TOOLS.length,
       activeSessionsCount: listActiveSessions().length,
     },
-    { headers: PUBLIC_MCP_CORS_HEADERS }
+    { headers: corsHeaders }
   );
 }
 
 export async function POST(req: NextRequest) {
+  const baseAuth = verifyAccessToken(req.headers.get('authorization'));
+  if (!baseAuth.ok) {
+    return unauthorizedResponse(req, baseAuth.status, baseAuth.error, baseAuth.description);
+  }
+
+  const corsHeaders = getSameOriginCorsHeaders(req);
+
   let body: unknown;
   try {
     body = await req.json();
@@ -119,7 +184,7 @@ export async function POST(req: NextRequest) {
         id: null,
         error: { code: -32700, message: 'Parse error: Invalid JSON payload' },
       },
-      { status: 400, headers: PUBLIC_MCP_CORS_HEADERS }
+      { status: 400, headers: corsHeaders }
     );
   }
 
@@ -152,9 +217,23 @@ export async function POST(req: NextRequest) {
     for (const item of body) {
       if (typeof item !== 'object' || item === null) continue;
       const rpcReq = item as JsonRpcRequest;
+      const reqScope = requiredScopeForMethod(String(rpcReq.method ?? ''));
+      if (reqScope && !baseAuth.claims.scopes.includes(reqScope)) {
+        return unauthorizedResponse(
+          req,
+          403,
+          'insufficient_scope',
+          `Missing required scope: ${reqScope}`,
+          reqScope
+        );
+      }
       if (rpcReq.method === 'initialize' && !issuedSessionId) {
         const clientInfo = (rpcReq.params?.clientInfo as { name?: string } | undefined)?.name;
-        issuedSessionId = createMcpSession(clientInfo ?? 'chatgpt-external-client').sessionId;
+        issuedSessionId = createMcpSession(
+          clientInfo ?? 'oauth-mcp-client',
+          '2024-11-05',
+          baseAuth.claims.clientId
+        ).sessionId;
       }
       const res = await handleMcpJsonRpc(rpcReq, aiExecutor);
       if (rpcReq.id !== undefined) {
@@ -162,7 +241,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const headers = new Headers(PUBLIC_MCP_CORS_HEADERS);
+    const headers = new Headers(corsHeaders);
     if (issuedSessionId) headers.set('Mcp-Session-Id', issuedSessionId);
 
     if (responses.length === 0) {
@@ -178,28 +257,46 @@ export async function POST(req: NextRequest) {
         id: null,
         error: { code: -32600, message: 'Invalid JSON-RPC request object' },
       },
-      { status: 400, headers: PUBLIC_MCP_CORS_HEADERS }
+      { status: 400, headers: corsHeaders }
     );
   }
 
   const rpcReq = body as JsonRpcRequest;
+  const reqScope = requiredScopeForMethod(String(rpcReq.method ?? ''));
+  if (reqScope && !baseAuth.claims.scopes.includes(reqScope)) {
+    return unauthorizedResponse(
+      req,
+      403,
+      'insufficient_scope',
+      `Missing required scope: ${reqScope}`,
+      reqScope
+    );
+  }
+
   let sessionId = incomingSessionId;
 
   if (rpcReq.method === 'initialize') {
     const clientInfo = (rpcReq.params?.clientInfo as { name?: string } | undefined)?.name;
-    const session = createMcpSession(clientInfo ?? 'chatgpt-external-client');
+    const session = createMcpSession(
+      clientInfo ?? 'oauth-mcp-client',
+      '2024-11-05',
+      baseAuth.claims.clientId
+    );
     sessionId = session.sessionId;
   }
 
   // Notifications without an id return 202 Accepted per MCP Streamable HTTP spec
   if (rpcReq.id === undefined && rpcReq.method.startsWith('notifications/')) {
-    const headers = new Headers(PUBLIC_MCP_CORS_HEADERS);
+    if (rpcReq.method.startsWith('notifications/ide/')) {
+      await handleMcpJsonRpc(rpcReq, aiExecutor);
+    }
+    const headers = new Headers(corsHeaders);
     if (sessionId) headers.set('Mcp-Session-Id', sessionId);
     return new NextResponse(null, { status: 202, headers });
   }
 
   const response = await handleMcpJsonRpc(rpcReq, aiExecutor);
-  const headers = new Headers(PUBLIC_MCP_CORS_HEADERS);
+  const headers = new Headers(corsHeaders);
   if (sessionId) {
     headers.set('Mcp-Session-Id', sessionId);
   }
@@ -208,12 +305,17 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const auth = verifyAccessToken(req.headers.get('authorization'));
+  if (!auth.ok) {
+    return unauthorizedResponse(req, auth.status, auth.error, auth.description);
+  }
+
   const sessionId =
     req.headers.get('mcp-session-id') ?? req.nextUrl.searchParams.get('sessionId') ?? '';
   const deleted = sessionId ? deleteMcpSession(sessionId) : false;
 
   return NextResponse.json(
     { terminated: deleted, sessionId: sessionId || null },
-    { status: 200, headers: PUBLIC_MCP_CORS_HEADERS }
+    { status: 200, headers: getSameOriginCorsHeaders(req) }
   );
 }
