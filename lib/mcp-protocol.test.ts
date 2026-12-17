@@ -178,3 +178,52 @@ test('validates pub.dev package slugs to prevent unsafe URLs', () => {
   assert.equal(validateDartPackageSlug('../etc/passwd'), false);
   assert.equal(validateDartPackageSlug('https://evil.com'), false);
 });
+
+
+test('design_flutter_architecture scopes every generated path and code symbol to the requested feature', async () => {
+  const res = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 30,
+    method: 'tools/call',
+    params: {
+      name: 'design_flutter_architecture',
+      arguments: { featureName: 'authentication', stateManagement: 'riverpod' },
+    },
+  });
+
+  assert.equal(res.error, undefined);
+  const result = res.result as { content: Array<{ text: string }> };
+  const blueprint = JSON.parse(result.content[0].text) as {
+    feature: string;
+    folderStructure: string;
+    starterCode: string;
+  };
+  assert.equal(blueprint.feature, 'authentication');
+  assert.match(blueprint.folderStructure, /features\/authentication/);
+  assert.doesNotMatch(blueprint.folderStructure, /orders|checkout/);
+  assert.match(blueprint.starterCode, /Authentication/);
+  assert.doesNotMatch(blueprint.starterCode, /Order|Checkout/);
+});
+
+test('generate_state_management_module emits a self-contained Riverpod contract with consistent cancellation', async () => {
+  const res = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 31,
+    method: 'tools/call',
+    params: {
+      name: 'generate_state_management_module',
+      arguments: { pattern: 'riverpod', entityName: 'Invoice' },
+    },
+  });
+
+  assert.equal(res.error, undefined);
+  const result = res.result as { content: Array<{ text: string }> };
+  const code = result.content[0].text;
+  assert.match(code, /import 'package:dio\/dio\.dart';/);
+  assert.match(code, /class Invoice\b/);
+  assert.match(code, /abstract interface class InvoiceRepository/);
+  assert.match(code, /InvoiceRepository invoiceRepository\(Ref ref\)/);
+  assert.match(code, /fetchAll\(\{CancelToken\? cancelToken\}\)/);
+  assert.equal((code.match(/fetchAll\(cancelToken: cancelToken\)/g) ?? []).length, 2);
+  assert.match(code, /ref\.onDispose\(\(\) => _activeCancelToken\?\.cancel\(\)\)/);
+});
