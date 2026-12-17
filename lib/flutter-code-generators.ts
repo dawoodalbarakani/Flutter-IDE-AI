@@ -88,6 +88,7 @@ export function buildArchitectureDesign(
         '',
         `  @override`,
         `  Future<List<${pascal}Entity>> build() {`,
+        `    _activeCancelToken?.cancel('Superseded by rebuild');`,
         `    ref.onDispose(() => _activeCancelToken?.cancel());`,
         `    return _fetch(ref.watch(${camel}RepositoryProvider));`,
         `  }`,
