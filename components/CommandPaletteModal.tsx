@@ -86,6 +86,22 @@ export default function CommandPaletteModal({
         run: () => onNavigateTab('ide', 'project'),
       },
       {
+        id: 'nav-analyzer',
+        group: 'Workspace Sections',
+        title: 'Dart 3 AST & Sound Null-Safety Linter',
+        subtitle: 'Real-time AST outline, sealed switch exhaustiveness, and code smell fixes',
+        icon: 'tab',
+        run: () => onNavigateTab('analyzer'),
+      },
+      {
+        id: 'nav-agents',
+        group: 'Workspace Sections',
+        title: 'AI Agents & Flutter Engineering Skills',
+        subtitle: 'Compose Flutter personas, toggle skill rulepacks, run Gemini agent tasks, and export AGENTS.md',
+        icon: 'tab',
+        run: () => onNavigateTab('agents'),
+      },
+      {
         id: 'nav-mcp',
         group: 'Workspace Sections',
         title: 'MCP Protocol Console & OAuth 2.1 Validator',

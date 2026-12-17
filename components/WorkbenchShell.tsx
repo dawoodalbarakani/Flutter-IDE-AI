@@ -9,20 +9,39 @@ import IdeLiveBridge, { IdeWorkspaceViewMode } from './IdeLiveBridge';
 import McpToolsConsole from './McpToolsConsole';
 import PubDevExplorer from './PubDevExplorer';
 import ProductionChecklistView from './ProductionChecklistView';
+import DartAstAnalyzerTab from './DartAstAnalyzerTab';
+import AgentsSkillsTab from './AgentsSkillsTab';
 import ConnectIdeModal from './ConnectIdeModal';
 import CommandPaletteModal from './CommandPaletteModal';
 
-export type WorkbenchTab = 'overview' | 'ide' | 'mcp' | 'pubdev' | 'production';
+export type WorkbenchTab =
+  | 'overview'
+  | 'ide'
+  | 'analyzer'
+  | 'agents'
+  | 'mcp'
+  | 'pubdev'
+  | 'production';
 
 const NAV_ITEMS: Array<{ id: WorkbenchTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'ide', label: 'IDE & Preview' },
+  { id: 'analyzer', label: 'Dart 3 AST' },
+  { id: 'agents', label: 'AI Agents' },
   { id: 'mcp', label: 'MCP Tools' },
   { id: 'pubdev', label: 'pub.dev' },
   { id: 'production', label: 'Production' },
 ];
 
-const VALID_TABS = new Set<WorkbenchTab>(['overview', 'ide', 'mcp', 'pubdev', 'production']);
+const VALID_TABS = new Set<WorkbenchTab>([
+  'overview',
+  'ide',
+  'analyzer',
+  'agents',
+  'mcp',
+  'pubdev',
+  'production',
+]);
 
 export default function WorkbenchShell() {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('overview');
@@ -102,7 +121,7 @@ export default function WorkbenchShell() {
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-14 max-w-[1320px] items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8 lg:px-8">
           {/* Zone 1: Single text element wordmark */}
           <button
             type="button"
@@ -112,10 +131,10 @@ export default function WorkbenchShell() {
             MOMKEN Flutter
           </button>
 
-          {/* Zone 2: 5 concise single-line nav links */}
+          {/* Zone 2: Concise single-line nav links */}
           <nav
             aria-label="Primary sections"
-            className="hidden items-center gap-6 md:flex"
+            className="hidden items-center gap-3 md:flex lg:gap-5"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -212,6 +231,10 @@ export default function WorkbenchShell() {
                 onAuthorized={setOauthSession}
                 onRevokeOAuth={handleRevokeOAuth}
               />
+            )}
+            {activeTab === 'analyzer' && <DartAstAnalyzerTab />}
+            {activeTab === 'agents' && (
+              <AgentsSkillsTab onSelectMcpTool={handleSelectMcpTool} />
             )}
             {activeTab === 'mcp' && (
               <McpToolsConsole
