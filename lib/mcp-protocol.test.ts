@@ -224,6 +224,6 @@ test('generate_state_management_module emits a self-contained Riverpod contract 
   assert.match(code, /abstract interface class InvoiceRepository/);
   assert.match(code, /InvoiceRepository invoiceRepository\(Ref ref\)/);
   assert.match(code, /fetchAll\(\{CancelToken\? cancelToken\}\)/);
-  assert.equal((code.match(/fetchAll\(cancelToken: cancelToken\)/g) ?? []).length, 2);
+  assert.match(code, /return repository\\.fetchAll\\(cancelToken: token\\)/);\n  assert.match(code, /_load\\(ref\\.watch\\(invoiceRepositoryProvider\\)\\)/);\n  assert.match(code, /_load\\(ref\\.read\\(invoiceRepositoryProvider\\)\\)/);
   assert.match(code, /ref\.onDispose\(\(\) => _activeCancelToken\?\.cancel\(\)\)/);
 });
