@@ -194,7 +194,7 @@ final class ArchitectureComplianceChecker {
                 line: 1,
                 title: 'Legacy Riverpod v1 provider detected ($path)',
                 explanation: 'Riverpod 2.6+ recommends @riverpod AsyncNotifier / Notifier codegen.',
-                suggestion: 'Migrate to @riverpod class Controller extends _$Controller.',
+                suggestion: 'Migrate to @riverpod class Controller extends _\$Controller.',
               ),
             );
           } else {
