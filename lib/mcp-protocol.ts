@@ -17,6 +17,7 @@ import {
   analyzeFlutterProject,
   checkBlocAndRiverpodCompliance,
 } from './project-analyzer';
+import { buildArchitectureDesign, generateStateManagementCode } from './flutter-code-generators';
 
 export interface McpToolPropertySchema {
   type: string;
@@ -940,47 +941,51 @@ export async function handleMcpJsonRpc(
       }
 
       if (toolName === 'design_flutter_architecture') {
-        const feature = String(args.featureName ?? 'orders').toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const sm = String(args.stateManagement ?? 'riverpod');
-        const offline = Boolean(args.offlineFirst);
-        const bp = ARCHITECTURAL_BLUEPRINTS.find((b) =>
-          sm === 'bloc' ? b.id === 'bloc-feature-first' : b.id === 'riverpod-clean-arch'
-        )!;
-        const output = {
-          feature,
-          stateManagement: sm,
-          offlineFirst: offline,
-          recommendedPackages:
-            sm === 'bloc'
-              ? ['flutter_bloc', 'bloc_concurrency', 'freezed_annotation', 'go_router', 'dio', ...(offline ? ['drift'] : [])]
-              : ['flutter_riverpod', 'riverpod_annotation', 'freezed_annotation', 'go_router', 'dio', ...(offline ? ['drift'] : [])],
-          folderStructure: bp.folderTree.replace(/orders|checkout/g, feature),
-          invariants: bp.principles,
-          starterCode: bp.codeExample,
-        };
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: { content: [{ type: 'text', text: JSON.stringify(output, null, 2) }] },
-        };
+        try {
+          const featureName = String(args.featureName ?? '');
+          const stateManagement = String(args.stateManagement ?? 'riverpod');
+          const output = buildArchitectureDesign(
+            featureName,
+            stateManagement,
+            Boolean(args.offlineFirst),
+          );
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: { content: [{ type: 'text', text: JSON.stringify(output, null, 2) }] },
+          };
+        } catch (error) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32602,
+              message: error instanceof Error ? error.message : 'Invalid architecture generator input',
+            },
+          };
+        }
       }
-
       if (toolName === 'generate_state_management_module') {
-        const pattern = String(args.pattern ?? 'riverpod');
-        const entity = String(args.entityName ?? 'Product').replace(/[^a-zA-Z0-9]/g, '') || 'Product';
-        const lower = entity.charAt(0).toLowerCase() + entity.slice(1);
-        const code =
-          pattern === 'bloc'
-            ? `import 'package:bloc_concurrency/bloc_concurrency.dart';\nimport 'package:flutter_bloc/flutter_bloc.dart';\nimport 'package:freezed_annotation/freezed_annotation.dart';\n\npart '${lower}_bloc.freezed.dart';\n\n@freezed\nsealed class ${entity}Event with _$${entity}Event {\n  const factory ${entity}Event.started() = _Started;\n  const factory ${entity}Event.refreshed() = _Refreshed;\n}\n\n@freezed\nsealed class ${entity}State with _$${entity}State {\n  const factory ${entity}State.initial() = _Initial;\n  const factory ${entity}State.loading() = _Loading;\n  const factory ${entity}State.loaded(List<${entity}> items) = _Loaded;\n  const factory ${entity}State.failure(String message) = _Failure;\n}\n\nclass ${entity}Bloc extends Bloc<${entity}Event, ${entity}State> {\n  ${entity}Bloc(this._repository) : super(const ${entity}State.initial()) {\n    on<_Started>(_onLoad, transformer: droppable());\n    on<_Refreshed>(_onLoad, transformer: restartable());\n  }\n\n  final ${entity}Repository _repository;\n\n  Future<void> _onLoad(${entity}Event event, Emitter<${entity}State> emit) async {\n    emit(const ${entity}State.loading());\n    try {\n      final items = await _repository.fetchAll();\n      emit(${entity}State.loaded(items));\n    } catch (e) {\n      emit(${entity}State.failure(e.toString()));\n    }\n  }\n}`
-            : `import 'package:dio/dio.dart';\nimport 'package:riverpod_annotation/riverpod_annotation.dart';\n\npart '${lower}_controller.g.dart';\n\n@riverpod\nclass ${entity}Controller extends _$${entity}Controller {\n  @override\n  Future<List<${entity}>> build() async {\n    final cancelToken = CancelToken();\n    ref.onDispose(cancelToken.cancel);\n    return ref.watch(${lower}RepositoryProvider).fetchAll(cancelToken: cancelToken);\n  }\n\n  Future<void> refresh() async {\n    state = const AsyncLoading();\n    state = await AsyncValue.guard(() => ref.read(${lower}RepositoryProvider).fetchAll());\n  }\n}`;
-
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: { content: [{ type: 'text', text: code }] },
-        };
+        try {
+          const pattern = String(args.pattern ?? 'riverpod');
+          const entityName = String(args.entityName ?? '');
+          const code = generateStateManagementCode(pattern, entityName);
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: { content: [{ type: 'text', text: code }] },
+          };
+        } catch (error) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32602,
+              message: error instanceof Error ? error.message : 'Invalid state management generator input',
+            },
+          };
+        }
       }
-
       if (toolName === 'profile_widget_performance') {
         const widgetCode = String(args.widgetCode ?? '');
         const audit = runFullStaticAudit(widgetCode);
