@@ -51,7 +51,8 @@ export function buildArchitectureDesign(
     `    └── ${snake}/`,
     `        ├── data/`,
     `        │   ├── ${snake}_dto.dart`,
-    `        │   └── ${snake}_repository_impl.dart`,
+    `        │   ├── ${snake}_repository_impl.dart`,
+    ...(offlineFirst ? [`        │   └── ${snake}_local_data_source.dart  # Drift cache`] : []),
     `        ├── domain/`,
     `        │   ├── ${snake}_entity.dart`,
     `        │   └── ${snake}_repository.dart`,
@@ -63,7 +64,7 @@ export function buildArchitectureDesign(
       ? `            └── ${snake}_screen.dart      # ConsumerWidget`
       : `            ├── ${snake}_event.dart`,
     ...(!isRiverpod ? [`            └── ${snake}_state.dart`, `        └── view/`, `            └── ${snake}_page.dart`] : []),
-    ...(offlineFirst ? [`        └── data/`, `            └── ${snake}_local_data_source.dart  # Drift cache`] : []),
+
   ].join('\n');
 
   const starterCode = isRiverpod
@@ -191,6 +192,7 @@ export function generateStateManagementCode(pattern: string, entityName: string)
       '',
       `  @override`,
       `  Future<List<${pascal}>> build() {`,
+      `    _activeCancelToken?.cancel('Superseded by rebuild');`,
       `    ref.onDispose(() => _activeCancelToken?.cancel());`,
       `    return _load(ref.watch(${camel}RepositoryProvider));`,
       `  }`,
