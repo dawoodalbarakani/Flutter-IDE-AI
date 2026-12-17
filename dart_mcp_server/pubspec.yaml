@@ -1,0 +1,19 @@
+name: momken_flutter_mcp
+description: MOMKEN Flutter Intelligence Engine — Specialized Dart 3 Model Context Protocol (MCP) Server for Flutter architecture, pubspec analysis, real-time linting, and production optimization.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  meta: ^1.15.0
+  path: ^1.9.0
+  yaml: ^3.1.2
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
+
+executables:
+  momken_flutter_mcp: momken_flutter_mcp

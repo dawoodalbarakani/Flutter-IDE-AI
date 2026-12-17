@@ -1,0 +1,6 @@
+{
+  "name": "MOMKEN Flutter Intelligence Engine",
+  "description": "Specialized MCP Server and real-time Flutter engineering workbench providing Dart 3 null-safety auditing, BLoC & Riverpod architecture design, live pub.dev package intelligence, and IDE integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
