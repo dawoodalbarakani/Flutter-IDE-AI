@@ -10,6 +10,7 @@ import {
   getActiveSkillsForAgent,
   getBoundMcpTools,
   normalizeCustomAgentInput,
+  parseAgentMultiFilePatches,
   runSkillPreflightAudit,
 } from './flutter-agents';
 
@@ -71,17 +72,53 @@ test('filterAgentSkills filters accurately by category and search query', () => 
   assert.equal(blocMatch[0].id, 'bloc-concurrency-guard');
 });
 
-test('buildAgentSkillExecutionInput and exportAgentMarkdown preserve structured skill context', () => {
+test('buildAgentSkillExecutionInput injects live workspaceContext files and pubspec.yaml', () => {
   const agent = BUILTIN_FLUTTER_AGENTS[0];
   const skills = getActiveSkillsForAgent(agent);
   const preflight = runSkillPreflightAudit(agent.starterCode, skills);
-  const input = buildAgentSkillExecutionInput(agent, skills, 'Refactor checkout', agent.starterCode, preflight);
+  const input = buildAgentSkillExecutionInput(agent, skills, 'Refactor checkout', agent.starterCode, preflight, {
+    workspaceName: 'Fintech App',
+    pubspecYaml: 'name: fintech_app\nversion: 1.0.0',
+    files: [{ path: 'lib/main.dart', content: 'void main() {}' }],
+  });
   const md = exportAgentMarkdown(agent, skills);
 
   assert.equal(input.includes('Refactor checkout'), true);
   assert.equal(input.includes('Preflight Diagnostics:'), true);
+  assert.equal(input.includes('Workspace Name: Fintech App'), true);
+  assert.equal(input.includes('lib/main.dart'), true);
   assert.equal(md.includes(`# ${agent.name}`), true);
   assert.equal(md.includes('## Attached Engineering Skills'), true);
+});
+
+test('parseAgentMultiFilePatches extracts safe relative file patches and ignores unsafe paths', () => {
+  const md = `
+### \`lib/features/orders/orders_page.dart\`
+\`\`\`dart
+import 'package:flutter/material.dart';
+class OrdersPage extends StatelessWidget {
+  const OrdersPage({super.key});
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+}
+\`\`\`
+
+### \`../../etc/passwd\`
+\`\`\`yaml
+evil: true
+\`\`\`
+
+\`\`\`dart
+// file: test/orders_page_test.dart
+import 'package:flutter_test/flutter_test.dart';
+void main() {}
+\`\`\`
+`;
+  const patches = parseAgentMultiFilePatches(md);
+  assert.equal(patches.length, 2);
+  assert.equal(patches[0].path, 'lib/features/orders/orders_page.dart');
+  assert.equal(patches[0].language, 'dart');
+  assert.equal(patches[1].path, 'test/orders_page_test.dart');
 });
 
 test('normalizeCustomAgentInput sanitizes skill IDs and applies safe defaults', () => {

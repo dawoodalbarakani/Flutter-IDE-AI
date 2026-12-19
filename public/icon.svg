@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0369a1" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0b132b" />
+  <circle cx="256" cy="256" r="216" fill="url(#bgGrad)" />
+  <circle cx="256" cy="256" r="214" fill="none" stroke="#38bdf8" stroke-width="4" opacity="0.6" />
+  <!-- Flutter Stylized Geometry -->
+  <path d="M 140 180 L 290 330 L 370 250 L 220 100 Z" fill="#ffffff" filter="url(#glow)" />
+  <path d="M 230 330 L 290 390 L 370 310 L 310 250 Z" fill="#38bdf8" />
+  <path d="M 290 330 L 340 380 L 370 350 L 320 300 Z" fill="#7dd3fc" />
+  <!-- Tech indicator circle -->
+  <circle cx="390" cy="120" r="16" fill="#10b981" />
+</svg>

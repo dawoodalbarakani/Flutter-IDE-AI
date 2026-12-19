@@ -13,8 +13,7 @@ import {
 } from 'lucide-react';
 import { MCP_TOOLS } from '@/lib/mcp-protocol';
 import { SAMPLE_WORKSPACES } from '@/lib/sample-workspaces';
-import type { WorkbenchTab } from './WorkbenchShell';
-import type { IdeWorkspaceViewMode } from './IdeLiveBridge';
+import type { IdeWorkspaceViewMode, WorkbenchTab } from '@/lib/workbench-types';
 
 interface CommandPaletteModalProps {
   open: boolean;
@@ -105,7 +104,7 @@ export default function CommandPaletteModal({
         id: 'nav-mcp',
         group: 'Workspace Sections',
         title: 'MCP Protocol Console & OAuth 2.1 Validator',
-        subtitle: 'Run 13 tools, browse Dart 3 core, or validate PKCE E2E flow',
+        subtitle: 'Run 18 tools, browse Dart 3 core, or validate PKCE E2E flow',
         icon: 'tool',
         run: () => onNavigateTab('mcp'),
       },
@@ -143,7 +142,7 @@ export default function CommandPaletteModal({
       })),
       ...MCP_TOOLS.map((tool) => ({
         id: `tool-${tool.name}`,
-        group: 'MCP Tools (13)',
+        group: 'MCP Tools (14)',
         title: tool.name,
         subtitle: `${tool.category} · ${tool.description}`,
         icon: 'tool' as const,

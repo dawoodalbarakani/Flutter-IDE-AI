@@ -16,8 +16,8 @@ import {
   Terminal,
 } from 'lucide-react';
 import { ARCHITECTURAL_BLUEPRINTS } from '@/lib/flutter-knowledge';
-import type { IdeWorkspaceViewMode } from './IdeLiveBridge';
-import type { WorkbenchTab } from './WorkbenchShell';
+import { useI18n } from '@/lib/i18n';
+import type { IdeWorkspaceViewMode, WorkbenchTab } from '@/lib/workbench-types';
 
 interface McpOverviewPanelProps {
   onNavigateTab: (
@@ -34,6 +34,7 @@ export default function McpOverviewPanel({
   onOpenConnectModal,
   onOpenCommandPalette,
 }: McpOverviewPanelProps) {
+  const { t, locale } = useI18n();
   const [selectedBlueprintId, setSelectedBlueprintId] = useState(ARCHITECTURAL_BLUEPRINTS[0].id);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -58,24 +59,24 @@ export default function McpOverviewPanel({
         <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-7 lg:col-span-7 lg:p-9">
           <div>
             <p className="text-xs font-medium tracking-wide text-sky-800">
-              Model Context Protocol · Dart 3 Sound Null Safety · Clean Architecture
+              {t.heroEyebrow}
             </p>
             <h1 className="mt-3 max-w-2xl text-balance font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-              MOMKEN Flutter Intelligence Engine
+              {t.heroTitle}
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600">
-              Turn any connected AI model into a Principal Flutter Engineer. Beyond code snippets,
-              MOMKEN enforces feature-first Riverpod &amp; BLoC architecture, real-time IDE static
-              diagnostics, live pub.dev package verification, and 120Hz production hardening.
+              {t.heroSubtitle}
             </p>
-            <p
-              dir="rtl"
-              className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-500"
-            >
-              محرك MCP متخصص يجعل نموذج الذكاء الاصطناعي يعمل كمهندس Flutter متكامل: تحليل المشاريع،
-              تصميم المعمارية، إدارة الحالة بأحدث الحزم، اكتشاف الأخطاء في الوقت الفعلي، وتجهيز التطبيق
-              للإنتاج.
-            </p>
+            {locale === 'en' && (
+              <p
+                dir="rtl"
+                className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-500"
+              >
+                محرك MCP متخصص يجعل نموذج الذكاء الاصطناعي يعمل كمهندس Flutter متكامل: تحليل المشاريع،
+                تعديل ملفات المشروع مباشرة عبر ChatGPT Mobile، اكتشاف الأخطاء في الوقت الفعلي، وتجهيز التطبيق
+                للإنتاج.
+              </p>
+            )}
           </div>
 
           <div className="mt-8 flex flex-wrap items-center gap-2.5 pt-2">
@@ -84,7 +85,7 @@ export default function McpOverviewPanel({
               onClick={() => onNavigateTab('ide', 'split')}
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800"
             >
-              <span>Open UI Simulator</span>
+              <span>{t.heroCtaSim}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
             <button
@@ -93,7 +94,7 @@ export default function McpOverviewPanel({
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
             >
               <Bot className="h-3.5 w-3.5 text-sky-700" />
-              <span>AI Agents &amp; Skills</span>
+              <span>{t.heroCtaAgents}</span>
             </button>
             <button
               type="button"
@@ -101,7 +102,7 @@ export default function McpOverviewPanel({
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
             >
               <Terminal className="h-3.5 w-3.5 text-slate-600" />
-              <span>Inspect MCP Protocol</span>
+              <span>{t.heroCtaMcp}</span>
             </button>
             {onOpenCommandPalette && (
               <button
@@ -110,7 +111,7 @@ export default function McpOverviewPanel({
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
               >
                 <Search className="h-3.5 w-3.5 text-slate-500" />
-                <span>Quick Jump (Ctrl+K)</span>
+                <span>{t.heroCtaJump}</span>
               </button>
             )}
           </div>
@@ -151,7 +152,7 @@ export default function McpOverviewPanel({
             >
               <div className="flex items-center justify-between text-xs font-medium text-sky-300">
                 <span>02. MOMKEN Flutter Intelligence Core</span>
-                <span>13 Tools →</span>
+                <span>18 Tools →</span>
               </div>
               <div className="mt-1.5 grid grid-cols-2 gap-2 font-mono text-xs text-slate-200">
                 <span>· Dart 3 AST Rules</span>
@@ -196,29 +197,29 @@ export default function McpOverviewPanel({
       {/* Full-width 4-Column Capability Strip */}
       <section className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
         <div className="p-5">
-          <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">13</div>
-          <div className="mt-1 text-sm font-semibold text-slate-800">MCP Engineering Tools</div>
+          <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">18</div>
+          <div className="mt-1 text-sm font-semibold text-slate-800">{t.statsToolsLabel}</div>
           <p className="mt-1 text-xs text-slate-500">
-            Project scans, IDE live push, static auditing, state codegen, and pub.dev lookups.
+            Workspace file read/write, project scans, IDE live push, static auditing, and pub.dev lookups.
           </p>
         </div>
         <div className="p-5">
           <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">12+</div>
-          <div className="mt-1 text-sm font-semibold text-slate-800">Real-Time IDE Rules</div>
+          <div className="mt-1 text-sm font-semibold text-slate-800">{t.statsRulesLabel}</div>
           <p className="mt-1 text-xs text-slate-500">
             Detects dispose leaks, async BuildContext gaps, shrinkWrap traps, and bang operators.
           </p>
         </div>
         <div className="p-5">
           <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">100%</div>
-          <div className="mt-1 text-sm font-semibold text-slate-800">Dart 3 Null Safety</div>
+          <div className="mt-1 text-sm font-semibold text-slate-800">{t.statsNullLabel}</div>
           <p className="mt-1 text-xs text-slate-500">
             Enforces sealed classes, exhaustive switches, records, and strict type inference.
           </p>
         </div>
         <div className="p-5">
           <div className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">2</div>
-          <div className="mt-1 text-sm font-semibold text-slate-800">Primary State Engines</div>
+          <div className="mt-1 text-sm font-semibold text-slate-800">{t.statsStateLabel}</div>
           <p className="mt-1 text-xs text-slate-500">
             First-class Riverpod 2.6+ (@riverpod) and flutter_bloc 9.x architectural governance.
           </p>
@@ -479,6 +480,26 @@ export default function McpOverviewPanel({
               </pre>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Bilingual EN / AR Architecture Reference */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="max-w-3xl">
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            {t.arabicDocsTitle}
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+            {t.arabicDocsSummary}
+          </p>
+        </div>
+        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+          {t.arabicDocsItems.map((item) => (
+            <div key={item.title} className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+              <div className="text-sm font-semibold text-slate-900">{item.title}</div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{item.body}</p>
+            </div>
+          ))}
         </div>
       </section>
     </div>

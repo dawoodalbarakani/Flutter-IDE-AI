@@ -1,0 +1,452 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Flutter Cloud Workspace",
+      "description": "Multi-file Flutter workspace synced across mobile PWA and desktop IDE",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the Flutter workspace"
+        },
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Base architecture preset identifier"
+        },
+        "targetStateManagement": {
+          "type": "string",
+          "enum": ["riverpod", "bloc"],
+          "description": "Preferred state management framework"
+        },
+        "activeFilePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[a-zA-Z0-9_./\\-]+$",
+          "description": "Currently open Dart or YAML file path"
+        },
+        "pubspecYaml": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536,
+          "description": "Workspace pubspec.yaml manifest content"
+        },
+        "fileCount": {
+          "type": "integer",
+          "description": "Number of files in workspace files subcollection"
+        },
+        "lastAuditScore": {
+          "type": "integer",
+          "description": "Most recent architecture and lint score from 0 to 100"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "presetId",
+        "targetStateManagement",
+        "activeFilePath",
+        "pubspecYaml",
+        "fileCount",
+        "lastAuditScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceFile": {
+      "title": "Workspace Source File",
+      "description": "Individual Dart, YAML, or test file belonging to a cloud workspace",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the file owner"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent workspace document identifier"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[a-zA-Z0-9_./\\-]+$",
+          "description": "Relative Flutter project path such as lib/main.dart or test/widget_test.dart"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 131072,
+          "description": "UTF-8 source file content"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["dart", "yaml", "md"],
+          "description": "File language syntax identifier"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "path",
+        "content",
+        "language",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OAuthConnectionRecord": {
+      "title": "Synced OAuth Connector Diagnostics",
+      "description": "Non-secret OAuth 2.1 connector metadata synced per authenticated user across mobile and desktop",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user"
+        },
+        "connectorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Client connector display name such as ChatGPT Mobile"
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Registered OAuth 2.1 client identifier"
+        },
+        "endpointUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Verified MCP endpoint URL"
+        },
+        "scopes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Space-separated granted MCP scopes"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["healthy", "needs_reauth", "revoked"],
+          "description": "Latest connector health verification status"
+        },
+        "lastProbeSummary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400,
+          "description": "Summary of the latest endpoint health check"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "connectorName",
+        "clientId",
+        "endpointUrl",
+        "scopes",
+        "status",
+        "lastProbeSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QualityReport": {
+      "title": "CI Quality & Architecture Report",
+      "description": "Saved Flutter project CI quality gate and static audit snapshot",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the report owner"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Associated workspace identifier"
+        },
+        "workspaceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Name of the analyzed Flutter workspace"
+        },
+        "overallScore": {
+          "type": "integer",
+          "description": "Overall CI quality score from 0 to 100"
+        },
+        "dartErrors": {
+          "type": "integer",
+          "description": "Count of Dart 3 static errors"
+        },
+        "dartWarnings": {
+          "type": "integer",
+          "description": "Count of Dart 3 static warnings"
+        },
+        "pubspecHealth": {
+          "type": "integer",
+          "description": "pubspec.yaml dependency health score"
+        },
+        "complianceScore": {
+          "type": "integer",
+          "description": "BLoC or Riverpod architecture compliance score"
+        },
+        "summaryMarkdown": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "description": "Exportable CI Markdown report snapshot"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "workspaceName",
+        "overallScore",
+        "dartErrors",
+        "dartWarnings",
+        "pubspecHealth",
+        "complianceScore",
+        "summaryMarkdown",
+        "createdAt"
+      ]
+    },
+    "IdeEventRecord": {
+      "title": "Synced IDE Stream Event",
+      "description": "Persisted MCP AI patch, null-safety highlight, or performance tip synced across mobile and desktop",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seq": { "type": "integer" },
+        "channel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": {
+          "type": "string",
+          "enum": ["code_suggestion", "null_safety_highlight", "performance_tip", "ide_ack"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "applied", "dismissed"]
+        },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 32768 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "eventId",
+        "seq",
+        "channel",
+        "type",
+        "status",
+        "payloadJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedSnapshot": {
+      "title": "Read-Only Shared Project Snapshot",
+      "description": "Opaque-ID read-only Flutter project snapshot for team review (no secrets or PII)",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetStateManagement": { "type": "string", "enum": ["riverpod", "bloc"] },
+        "overallScore": { "type": "integer" },
+        "dartErrors": { "type": "integer" },
+        "dartWarnings": { "type": "integer" },
+        "pubspecYaml": { "type": "string", "minLength": 0, "maxLength": 65536 },
+        "summaryMarkdown": { "type": "string", "minLength": 1, "maxLength": 32768 },
+        "filesJson": { "type": "string", "minLength": 2, "maxLength": 262144 },
+        "fileCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceName",
+        "targetStateManagement",
+        "overallScore",
+        "dartErrors",
+        "dartWarnings",
+        "pubspecYaml",
+        "summaryMarkdown",
+        "filesJson",
+        "fileCount",
+        "createdAt"
+      ]
+    },
+    "WorkspaceRevision": {
+      "title": "Workspace Snapshot Revision",
+      "description": "Immutable point-in-time checkpoint of a Flutter cloud workspace for rollback",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "auto_sync", "mcp_patch", "rollback"]
+        },
+        "activeFilePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[a-zA-Z0-9_./\\-]+$"
+        },
+        "pubspecYaml": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "filesJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 262144
+        },
+        "fileCount": { "type": "integer" },
+        "overallScore": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "label",
+        "source",
+        "activeFilePath",
+        "pubspecYaml",
+        "filesJson",
+        "fileCount",
+        "overallScore",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Owner-scoped multi-file Flutter cloud workspaces"
+    },
+    "/workspaces/{workspaceId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/WorkspaceFile" },
+      "description": "Source files belonging to a cloud workspace gated by parent ownership"
+    },
+    "/workspaces/{workspaceId}/ideEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/IdeEventRecord" },
+      "description": "Owner-scoped synced AI patches and SSE stream events"
+    },
+    "/workspaces/{workspaceId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/WorkspaceRevision" },
+      "description": "Owner-scoped immutable workspace snapshot checkpoints for rollback"
+    },
+    "/sharedSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SharedSnapshot" },
+      "description": "Opaque-ID read-only project snapshot links for team review"
+    },
+    "/users/{userId}/oauthConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/OAuthConnectionRecord" },
+      "description": "Private user-scoped non-secret OAuth connector status records"
+    },
+    "/users/{userId}/qualityReports/{reportId}": {
+      "schema": { "$ref": "#/entities/QualityReport" },
+      "description": "Private user-scoped exportable CI quality report snapshots"
+    }
+  }
+}

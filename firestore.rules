@@ -1,0 +1,470 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeFilePath(filePath) {
+      return filePath is string
+        && filePath.size() >= 1
+        && filePath.size() <= 200
+        && filePath.matches('^[a-zA-Z0-9_./\\-]+$')
+        && !filePath.matches('.*\\.\\..*')
+        && !filePath.matches('^/.*');
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'presetId',
+          'targetStateManagement',
+          'activeFilePath',
+          'pubspecYaml',
+          'fileCount',
+          'lastAuditScore',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'presetId',
+          'targetStateManagement',
+          'activeFilePath',
+          'pubspecYaml',
+          'fileCount',
+          'lastAuditScore',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.presetId is string && data.presetId.size() >= 1 && data.presetId.size() <= 64
+        && (data.targetStateManagement == 'riverpod' || data.targetStateManagement == 'bloc')
+        && isSafeFilePath(data.activeFilePath)
+        && data.pubspecYaml is string && data.pubspecYaml.size() <= 65536
+        && data.fileCount is int && data.fileCount >= 0 && data.fileCount <= 100
+        && data.lastAuditScore is int && data.lastAuditScore >= 0 && data.lastAuditScore <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceFile(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workspaceId',
+          'path',
+          'content',
+          'language',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'workspaceId',
+          'path',
+          'content',
+          'language',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && data.workspaceId == workspaceId
+        && isSafeFilePath(data.path)
+        && data.content is string && data.content.size() <= 131072
+        && (data.language == 'dart' || data.language == 'yaml' || data.language == 'md')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOAuthConnection(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'connectorName',
+          'clientId',
+          'endpointUrl',
+          'scopes',
+          'status',
+          'lastProbeSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'connectorName',
+          'clientId',
+          'endpointUrl',
+          'scopes',
+          'status',
+          'lastProbeSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.connectorName is string && data.connectorName.size() >= 1 && data.connectorName.size() <= 100
+        && isValidId(data.clientId)
+        && data.endpointUrl is string && data.endpointUrl.size() >= 1 && data.endpointUrl.size() <= 300
+        && data.scopes is string && data.scopes.size() >= 1 && data.scopes.size() <= 160
+        && (data.status == 'healthy' || data.status == 'needs_reauth' || data.status == 'revoked')
+        && data.lastProbeSummary is string && data.lastProbeSummary.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQualityReport(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workspaceId',
+          'workspaceName',
+          'overallScore',
+          'dartErrors',
+          'dartWarnings',
+          'pubspecHealth',
+          'complianceScore',
+          'summaryMarkdown',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'workspaceId',
+          'workspaceName',
+          'overallScore',
+          'dartErrors',
+          'dartWarnings',
+          'pubspecHealth',
+          'complianceScore',
+          'summaryMarkdown',
+          'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 120
+        && data.overallScore is int && data.overallScore >= 0 && data.overallScore <= 100
+        && data.dartErrors is int && data.dartErrors >= 0 && data.dartErrors <= 10000
+        && data.dartWarnings is int && data.dartWarnings >= 0 && data.dartWarnings <= 10000
+        && data.pubspecHealth is int && data.pubspecHealth >= 0 && data.pubspecHealth <= 100
+        && data.complianceScore is int && data.complianceScore >= 0 && data.complianceScore <= 100
+        && data.summaryMarkdown is string && data.summaryMarkdown.size() >= 1 && data.summaryMarkdown.size() <= 32768
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIdeEventRecord(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workspaceId',
+          'eventId',
+          'seq',
+          'channel',
+          'type',
+          'status',
+          'payloadJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'workspaceId',
+          'eventId',
+          'seq',
+          'channel',
+          'type',
+          'status',
+          'payloadJson',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && data.workspaceId == workspaceId
+        && isValidId(data.eventId)
+        && data.seq is int && data.seq >= 0 && data.seq <= 1000000
+        && data.channel is string && data.channel.size() >= 1 && data.channel.size() <= 80
+        && (data.type == 'code_suggestion' || data.type == 'null_safety_highlight' || data.type == 'performance_tip' || data.type == 'ide_ack')
+        && (data.status == 'pending' || data.status == 'applied' || data.status == 'dismissed')
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 32768
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedSnapshot(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workspaceName',
+          'targetStateManagement',
+          'overallScore',
+          'dartErrors',
+          'dartWarnings',
+          'pubspecYaml',
+          'summaryMarkdown',
+          'filesJson',
+          'fileCount',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'workspaceName',
+          'targetStateManagement',
+          'overallScore',
+          'dartErrors',
+          'dartWarnings',
+          'pubspecYaml',
+          'summaryMarkdown',
+          'filesJson',
+          'fileCount',
+          'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 120
+        && (data.targetStateManagement == 'riverpod' || data.targetStateManagement == 'bloc')
+        && data.overallScore is int && data.overallScore >= 0 && data.overallScore <= 100
+        && data.dartErrors is int && data.dartErrors >= 0 && data.dartErrors <= 10000
+        && data.dartWarnings is int && data.dartWarnings >= 0 && data.dartWarnings <= 10000
+        && data.pubspecYaml is string && data.pubspecYaml.size() <= 65536
+        && data.summaryMarkdown is string && data.summaryMarkdown.size() >= 1 && data.summaryMarkdown.size() <= 32768
+        && data.filesJson is string && data.filesJson.size() >= 2 && data.filesJson.size() <= 262144
+        && data.fileCount is int && data.fileCount >= 0 && data.fileCount <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkspaceRevision(data, workspaceId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workspaceId',
+          'label',
+          'source',
+          'activeFilePath',
+          'pubspecYaml',
+          'filesJson',
+          'fileCount',
+          'overallScore',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'workspaceId',
+          'label',
+          'source',
+          'activeFilePath',
+          'pubspecYaml',
+          'filesJson',
+          'fileCount',
+          'overallScore',
+          'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workspaceId)
+        && data.workspaceId == workspaceId
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && (data.source == 'manual' || data.source == 'auto_sync' || data.source == 'mcp_patch' || data.source == 'rollback')
+        && isSafeFilePath(data.activeFilePath)
+        && data.pubspecYaml is string && data.pubspecYaml.size() <= 65536
+        && data.filesJson is string && data.filesJson.size() >= 2 && data.filesJson.size() <= 262144
+        && data.fileCount is int && data.fileCount >= 0 && data.fileCount <= 100
+        && data.overallScore is int && data.overallScore >= 0 && data.overallScore <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerifiedUser()
+        && isValidId(workspaceId)
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isWorkspaceOwnerForBatchCreate(workspaceId) {
+      return isVerifiedUser()
+        && isValidId(workspaceId)
+        && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId))
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    // Health check document used by startup testConnection()
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /workspaces/{workspaceId} {
+      allow get: if isVerifiedUser() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && existing().ownerId == request.auth.uid
+        && isValidWorkspace(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'presetId',
+          'targetStateManagement',
+          'activeFilePath',
+          'pubspecYaml',
+          'fileCount',
+          'lastAuditScore',
+          'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+
+      match /files/{fileId} {
+        allow get: if isValidId(fileId) && isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(fileId)
+          && isVerifiedUser()
+          && isValidWorkspaceFile(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isWorkspaceOwnerForBatchCreate(workspaceId);
+        allow update: if isValidId(fileId)
+          && isVerifiedUser()
+          && isValidWorkspaceFile(incoming(), workspaceId)
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'path',
+            'content',
+            'language',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(fileId) && isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /ideEvents/{eventId} {
+        allow get: if isValidId(eventId) && isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(eventId)
+          && isVerifiedUser()
+          && isValidIdeEventRecord(incoming(), workspaceId)
+          && isWorkspaceOwner(workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(eventId)
+          && isVerifiedUser()
+          && isValidIdeEventRecord(incoming(), workspaceId)
+          && isWorkspaceOwner(workspaceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().workspaceId == existing().workspaceId
+          && incoming().eventId == existing().eventId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(eventId) && isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /revisions/{revisionId} {
+        allow get: if isValidId(revisionId) && isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow list: if isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(revisionId)
+          && isVerifiedUser()
+          && isValidWorkspaceRevision(incoming(), workspaceId)
+          && isWorkspaceOwner(workspaceId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(revisionId) && isWorkspaceOwner(workspaceId) && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // Opaque-ID read-only project snapshot links: get by exact ID is public, list is blocked to prevent scraping
+    match /sharedSnapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && snapshotId.size() >= 16
+        && isValidSharedSnapshot(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(snapshotId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      match /oauthConnections/{connectionId} {
+        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(connectionId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(connectionId)
+          && request.auth.uid == userId
+          && isValidOAuthConnection(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(connectionId)
+          && request.auth.uid == userId
+          && existing().ownerId == request.auth.uid
+          && isValidOAuthConnection(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'connectorName',
+            'clientId',
+            'endpointUrl',
+            'scopes',
+            'status',
+            'lastProbeSummary',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(connectionId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+      }
+
+      match /qualityReports/{reportId} {
+        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(reportId)
+          && request.auth.uid == userId
+          && isValidQualityReport(incoming())
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

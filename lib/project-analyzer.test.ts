@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzeFlutterProject,
+  analyzePubspecUpgrades,
+  applyPubspecUpgrades,
   auditPubspecOutdatedAndConflicts,
   checkBlocAndRiverpodCompliance,
   scanFlutterLibTree,
@@ -112,4 +114,30 @@ test('analyzeFlutterProject computes combined project scorecard', () => {
 
   assert.equal(report.overallScore >= 85, true);
   assert.equal(report.pubspecAudit.conflictingPackages.length, 0);
+});
+
+test('analyzePubspecUpgrades separates safe minor upgrades from breaking majors and applies updates cleanly', () => {
+  const yaml = [
+    'name: momken_shop',
+    'dependencies:',
+    '  flutter:',
+    '    sdk: flutter',
+    '  flutter_riverpod: ^2.4.0',
+    '  dio: ^4.0.6',
+    'dev_dependencies:',
+    '  very_good_analysis: ^7.0.0',
+  ].join('\n');
+
+  const report = analyzePubspecUpgrades(yaml);
+  assert.equal(report.safeUpgradeCount, 1);
+  assert.equal(report.majorUpgradeCount, 1);
+  assert.equal(report.upToDateCount, 1);
+
+  const dioCand = report.candidates.find((c) => c.name === 'dio');
+  assert.ok(dioCand?.isMajorUpgrade);
+  assert.ok((dioCand?.breakingChanges.length ?? 0) > 0);
+
+  const updated = applyPubspecUpgrades(yaml, [{ name: 'flutter_riverpod', version: '^2.6.1' }]);
+  assert.equal(updated.upgradedCount, 1);
+  assert.ok(updated.pubspecYaml.includes('flutter_riverpod: ^2.6.1'));
 });

@@ -18,6 +18,13 @@ import {
   checkBlocAndRiverpodCompliance,
 } from './project-analyzer';
 import { buildArchitectureDesign, generateStateManagementCode } from './flutter-code-generators';
+import { executeRemoteFlutterTest } from './remote-flutter-testing';
+import {
+  deleteServerWorkspaceFile,
+  listServerWorkspaceFiles,
+  readServerWorkspaceFile,
+  writeServerWorkspaceFile,
+} from './server-workspace-store';
 
 export interface McpToolPropertySchema {
   type: string;
@@ -294,6 +301,87 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
       },
       required: ['files'],
+    },
+  },
+  {
+    name: 'run_remote_flutter_tests',
+    category: 'Testing',
+    description:
+      'Executes Flutter unit, widget, and architectural compliance tests remotely inside the MOMKEN sandbox environment without requiring a local Flutter SDK. Ideal for ChatGPT mobile and remote development workflows.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dartCode: { type: 'string', description: 'Flutter/Dart source code under test' },
+        testCode: { type: 'string', description: 'Optional Dart test assertions (expect(...) statements)' },
+        suitePreset: {
+          type: 'string',
+          description: 'Architectural test suite preset',
+          enum: ['checkout', 'riverpod_notifier', 'bloc_auth', 'custom'],
+        },
+        targetPlatform: {
+          type: 'string',
+          description: 'Target simulated platform',
+          enum: ['ios', 'android', 'web'],
+        },
+      },
+      required: ['dartCode'],
+    },
+  },
+  {
+    name: 'list_workspace_files',
+    category: 'IDE Real-Time',
+    description:
+      'Lists all files (lib/, test/, pubspec.yaml) in the active multi-file MOMKEN Flutter cloud workspace so ChatGPT Mobile can inspect project structure.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', description: 'Optional workspace channel ID (defaults to "default")' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'read_workspace_file',
+    category: 'IDE Real-Time',
+    description:
+      'Reads the UTF-8 contents of a specific safe relative file path inside the active MOMKEN Flutter workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative path such as lib/main.dart or pubspec.yaml' },
+        channel: { type: 'string', description: 'Optional workspace channel ID (defaults to "default")' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'write_workspace_file',
+    category: 'IDE Real-Time',
+    description:
+      'Creates or updates a Dart, YAML, or Markdown file inside the active MOMKEN Flutter workspace and pushes a live update event to connected browser/mobile editors.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Safe relative path such as lib/features/cart/cart_view.dart' },
+        content: { type: 'string', description: 'Complete UTF-8 file contents to write' },
+        summary: { type: 'string', description: 'Short explanation of the change shown in the IDE stream' },
+        channel: { type: 'string', description: 'Optional workspace channel ID (defaults to "default")' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'delete_workspace_file',
+    category: 'IDE Real-Time',
+    description:
+      'Deletes a source file inside the active MOMKEN Flutter workspace (pubspec.yaml is protected from deletion).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative path to delete' },
+        channel: { type: 'string', description: 'Optional workspace channel ID (defaults to "default")' },
+      },
+      required: ['path'],
     },
   },
 ];
@@ -1112,6 +1200,113 @@ export async function handleMcpJsonRpc(
           jsonrpc: '2.0',
           id,
           result: { content: [{ type: 'text', text: fallbackTest }] },
+        };
+      }
+
+      if (toolName === 'run_remote_flutter_tests') {
+        const dartCode = String(args.dartCode ?? '');
+        if (!dartCode.trim()) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: 'dartCode is required.' },
+          };
+        }
+        const testCode = typeof args.testCode === 'string' ? args.testCode : undefined;
+        const suitePreset =
+          args.suitePreset === 'checkout' ||
+          args.suitePreset === 'riverpod_notifier' ||
+          args.suitePreset === 'bloc_auth' ||
+          args.suitePreset === 'custom'
+            ? args.suitePreset
+            : 'checkout';
+        const targetPlatform =
+          args.targetPlatform === 'android' || args.targetPlatform === 'web'
+            ? args.targetPlatform
+            : 'ios';
+
+        const report = executeRemoteFlutterTest(dartCode, testCode, {
+          suitePreset,
+          targetPlatform,
+        });
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(report, null, 2) }],
+          },
+        };
+      }
+
+      if (toolName === 'list_workspace_files') {
+        const channel = sanitizeChannelId(typeof args.channel === 'string' ? args.channel : 'default');
+        const listing = listServerWorkspaceFiles(channel);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(listing, null, 2) }],
+          },
+        };
+      }
+
+      if (toolName === 'read_workspace_file') {
+        const channel = sanitizeChannelId(typeof args.channel === 'string' ? args.channel : 'default');
+        const filePath = String(args.path ?? '');
+        const outcome = readServerWorkspaceFile(filePath, channel);
+        if (!outcome.ok) {
+          return { jsonrpc: '2.0', id, error: { code: -32602, message: outcome.error } };
+        }
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }],
+          },
+        };
+      }
+
+      if (toolName === 'write_workspace_file') {
+        const channel = sanitizeChannelId(typeof args.channel === 'string' ? args.channel : 'default');
+        const filePath = String(args.path ?? '');
+        const content = String(args.content ?? '');
+        const summary = String(args.summary ?? `Updated ${filePath} via ChatGPT Mobile MCP`).slice(0, 200);
+        const outcome = writeServerWorkspaceFile(filePath, content, channel);
+        if (!outcome.ok) {
+          return { jsonrpc: '2.0', id, error: { code: -32602, message: outcome.error } };
+        }
+        const evt = publishIdeEvent(channel, 'code_suggestion', {
+          filePath: outcome.path,
+          startLine: 1,
+          endLine: Math.max(1, content.split('\n').length),
+          title: `${outcome.action === 'created' ? 'Created' : 'Updated'} ${outcome.path}`,
+          rationale: summary,
+          replacementCode: content.slice(0, 32000),
+          statePattern: 'general',
+          sourceClient: 'mcp-workspace-tool',
+        });
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ ...outcome, ideEventId: evt.eventId }, null, 2) }],
+          },
+        };
+      }
+
+      if (toolName === 'delete_workspace_file') {
+        const channel = sanitizeChannelId(typeof args.channel === 'string' ? args.channel : 'default');
+        const filePath = String(args.path ?? '');
+        const outcome = deleteServerWorkspaceFile(filePath, channel);
+        if (!outcome.ok) {
+          return { jsonrpc: '2.0', id, error: { code: -32602, message: outcome.error } };
+        }
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }],
+          },
         };
       }
 

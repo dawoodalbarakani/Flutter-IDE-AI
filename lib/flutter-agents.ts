@@ -1,4 +1,10 @@
 import { runDartAstAnalysis } from './dart-ast-linter';
+import {
+  inferLanguageFromPath,
+  isSafeFlutterFilePath,
+  normalizeFlutterFilePath,
+  type WorkspaceFileLanguage,
+} from './workspace-files';
 
 export type SkillCategory = 'Architecture' | 'State' | 'Diagnostics' | 'Testing' | 'Release';
 
@@ -38,6 +44,24 @@ export interface SkillPreflightResult {
   fixableCount: number;
   detectedSignals: string[];
   recommendedSkillIds: string[];
+}
+
+export interface WorkspaceContextFile {
+  path: string;
+  content: string;
+}
+
+export interface WorkspaceContextInput {
+  workspaceName?: string;
+  pubspecYaml?: string;
+  files?: WorkspaceContextFile[];
+}
+
+export interface ParsedAgentPatchFile {
+  path: string;
+  content: string;
+  language: WorkspaceFileLanguage;
+  lineCount: number;
 }
 
 export const SKILL_CATEGORIES: Array<SkillCategory | 'All'> = [
@@ -429,7 +453,8 @@ export function buildAgentSkillExecutionInput(
   activeSkills: FlutterSkill[],
   userTask: string,
   dartCode = '',
-  preflight?: SkillPreflightResult
+  preflight?: SkillPreflightResult,
+  workspaceContext?: WorkspaceContextInput
 ): string {
   const preflightBlock = preflight
     ? [
@@ -444,6 +469,40 @@ export function buildAgentSkillExecutionInput(
       ? activeSkills.map((s) => `- ${s.name}: ${s.outputContract}`).join('\n')
       : '- Provide clean Dart 3 guidance.';
 
+  let workspaceBlock = '';
+  if (workspaceContext) {
+    const parts: string[] = [];
+    if (workspaceContext.workspaceName) {
+      parts.push(`Workspace Name: ${workspaceContext.workspaceName}`);
+    }
+    if (workspaceContext.pubspecYaml?.trim()) {
+      parts.push(
+        `pubspec.yaml:\n\`\`\`yaml\n${workspaceContext.pubspecYaml.trim().slice(0, 4000)}\n\`\`\``
+      );
+    }
+    const files = Array.isArray(workspaceContext.files) ? workspaceContext.files.slice(0, 10) : [];
+    if (files.length > 0) {
+      let budget = 22000;
+      parts.push(`Workspace File Tree (${files.length} attached):`);
+      for (const f of files) {
+        if (budget <= 0) break;
+        const snippet = f.content.slice(0, Math.min(4500, budget));
+        budget -= snippet.length;
+        const lang = inferLanguageFromPath(f.path);
+        parts.push(`### \`${f.path}\`\n\`\`\`${lang}\n${snippet}\n\`\`\``);
+      }
+    }
+    if (parts.length > 0) {
+      workspaceBlock = [
+        '',
+        'Active Multi-File Workspace Context:',
+        ...parts,
+        '',
+        'Multi-File Patch Output Format: Whenever creating or modifying files in the workspace, precede each fenced code block with a heading or comment specifying its exact relative path (e.g., `### \`lib/features/orders/orders_screen.dart\`` or `// file: lib/...dart`).',
+      ].join('\n');
+    }
+  }
+
   return [
     `Active Agent: ${agent.name}`,
     `Task Request:\n${userTask.trim()}`,
@@ -452,12 +511,88 @@ export function buildAgentSkillExecutionInput(
     deliverables,
     '',
     preflightBlock,
+    workspaceBlock,
     dartCode.trim()
-      ? `\nAttached Dart Source:\n\`\`\`dart\n${dartCode.trim().slice(0, 20000)}\n\`\`\``
+      ? `\nAttached Dart Focus Buffer:\n\`\`\`dart\n${dartCode.trim().slice(0, 20000)}\n\`\`\``
       : '',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export function parseAgentMultiFilePatches(markdown: string): ParsedAgentPatchFile[] {
+  if (!markdown || !markdown.trim()) return [];
+  const results = new Map<string, ParsedAgentPatchFile>();
+  const lines = markdown.split('\n');
+
+  let pendingHintPath: string | null = null;
+  const extractCandidatePath = (text: string): string | null => {
+    const match = text.match(
+      /(?:`|"|'|\/\/\s*(?:file|path)\s*:\s*|#\s*(?:file|path)\s*:\s*|\b)([^\s`"'()]+\.(?:dart|yaml|yml|md))(?=`|"|'|\s|$|:|\))/i
+    );
+    if (!match) return null;
+    const normalized = normalizeFlutterFilePath(match[1]);
+    return isSafeFlutterFilePath(normalized) ? normalized : null;
+  };
+
+  const extractCommentDirectivePath = (line: string): string | null => {
+    const commentMatch = line.match(/^\s*(?:\/\/|#)\s*(?:(?:file|path)\s*:\s*)?(.+)$/i);
+    if (!commentMatch) return null;
+    return extractCandidatePath(commentMatch[1]);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceOpen = line.match(/^```([a-zA-Z0-9_-]*)(.*)$/);
+    if (!fenceOpen) {
+      if (line.trim()) {
+        if (/\.(?:dart|yaml|yml|md)\b/i.test(line) || /\.\.\//.test(line)) {
+          pendingHintPath = extractCandidatePath(line);
+        }
+      }
+      continue;
+    }
+
+    // Read fenced block body until closing ```
+    const trailingInfo = fenceOpen[2] ?? '';
+    const blockLines: string[] = [];
+    let j = i + 1;
+    while (j < lines.length && !lines[j].startsWith('```')) {
+      blockLines.push(lines[j]);
+      j++;
+    }
+    i = j;
+
+    if (blockLines.length === 0) continue;
+
+    // Priority: path on fence info string -> comment directive inside block line 0 -> preceding heading/line
+    let resolvedPath =
+      extractCandidatePath(trailingInfo) ??
+      extractCommentDirectivePath(blockLines[0]) ??
+      pendingHintPath;
+
+    if (!resolvedPath && /^ya?ml$/i.test(fenceOpen[1]) && /\bdependencies\s*:/.test(blockLines.join('\n'))) {
+      resolvedPath = 'pubspec.yaml';
+    }
+
+    if (resolvedPath && isSafeFlutterFilePath(resolvedPath)) {
+      let cleanedBody = blockLines.join('\n');
+      // Strip redundant leading `// file: ...` directive line if present
+      if (/^\s*(?:\/\/|#)\s*(?:file|path)\s*:\s*/i.test(blockLines[0])) {
+        cleanedBody = blockLines.slice(1).join('\n').replace(/^\n/, '');
+      }
+      const finalContent = cleanedBody.trimEnd() + '\n';
+      results.set(resolvedPath, {
+        path: resolvedPath,
+        content: finalContent,
+        language: inferLanguageFromPath(resolvedPath),
+        lineCount: finalContent.split('\n').length,
+      });
+    }
+    pendingHintPath = null;
+  }
+
+  return Array.from(results.values());
 }
 
 export function exportAgentMarkdown(

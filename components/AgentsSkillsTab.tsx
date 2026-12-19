@@ -10,11 +10,13 @@ import {
   Cpu,
   Download,
   FileCode2,
+  FolderTree,
   Layers,
   Play,
   Plus,
   RotateCcw,
   Search,
+  Smartphone,
   Sparkles,
   Trash2,
   Wrench,
@@ -32,19 +34,41 @@ import {
   getActiveSkillsForAgent,
   getBoundMcpTools,
   normalizeCustomAgentInput,
+  parseAgentMultiFilePatches,
   runSkillPreflightAudit,
 } from '@/lib/flutter-agents';
+import { useI18n } from '@/lib/i18n';
+import type { WorkspaceFileNode } from '@/lib/workspace-files';
 
 const CUSTOM_AGENTS_STORAGE_KEY = 'momken.flutter.customAgents.v1';
 
 interface AgentsSkillsTabProps {
+  workspaceName?: string;
+  workspaceFiles?: WorkspaceFileNode[];
+  pubspecYaml?: string;
+  activeWorkspaceFilePath?: string;
   onSelectMcpTool?: (toolName: string) => void;
+  onApplyCodeToWorkspace?: (filePath: string, content: string, sourceLabel: string) => void;
+  onApplyMultiFilePatches?: (
+    patches: Array<{ path: string; content: string }>,
+    sourceLabel: string,
+    options?: { navigateToIde?: boolean; simulatorView?: boolean }
+  ) => void;
 }
 
 type StudioSubView = 'studio' | 'skills';
 type RunnerPaneTab = 'runner' | 'spec';
 
-export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProps) {
+export default function AgentsSkillsTab({
+  workspaceName = 'Momken Workspace',
+  workspaceFiles = [],
+  pubspecYaml = '',
+  activeWorkspaceFilePath,
+  onSelectMcpTool,
+  onApplyCodeToWorkspace,
+  onApplyMultiFilePatches,
+}: AgentsSkillsTabProps) {
+  const { t } = useI18n();
   const [subView, setSubView] = useState<StudioSubView>('studio');
   const [runnerPane, setRunnerPane] = useState<RunnerPaneTab>('runner');
 
@@ -57,9 +81,11 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
   const [dartBuffer, setDartBuffer] = useState<string>(BUILTIN_FLUTTER_AGENTS[0].starterCode);
 
   // Runner API execution state
+  const [includeWorkspaceContext, setIncludeWorkspaceContext] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [runOutput, setRunOutput] = useState<string | null>(null);
+  const [patchAppliedNotice, setPatchAppliedNotice] = useState<string | null>(null);
   const [runMeta, setRunMeta] = useState<{
     model: string;
     activeSkills: string[];
@@ -160,12 +186,26 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
     [preflight.recommendedSkillIds, activeSkillIds]
   );
 
+  const activeWorkspaceNode = useMemo(
+    () =>
+      workspaceFiles.find((f) => f.path === activeWorkspaceFilePath) ??
+      workspaceFiles.find((f) => f.path.endsWith('.dart')) ??
+      null,
+    [workspaceFiles, activeWorkspaceFilePath]
+  );
+
+  const parsedPatches = useMemo(
+    () => (runOutput ? parseAgentMultiFilePatches(runOutput) : []),
+    [runOutput]
+  );
+
   const handleSelectAgent = (agent: FlutterAgent) => {
     setSelectedAgentId(agent.id);
     setTaskPrompt(agent.starterTask);
     setDartBuffer(agent.starterCode);
     setRunError(null);
     setRunOutput(null);
+    setPatchAppliedNotice(null);
     setRunMeta(null);
   };
 
@@ -219,6 +259,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
     setIsRunning(true);
     setRunError(null);
     setRunOutput(null);
+    setPatchAppliedNotice(null);
     try {
       const res = await fetch('/api/agents/run', {
         method: 'POST',
@@ -238,6 +279,17 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
           enabledSkillIds: activeSkillIds,
           task: taskPrompt,
           dartCode: dartBuffer,
+          workspaceContext:
+            includeWorkspaceContext && workspaceFiles.length > 0
+              ? {
+                  workspaceName,
+                  pubspecYaml,
+                  files: workspaceFiles.slice(0, 12).map((f) => ({
+                    path: f.path,
+                    content: f.content,
+                  })),
+                }
+              : undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -313,15 +365,13 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
       <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 lg:flex-row lg:items-center">
         <div className="min-w-0">
           <p className="text-xs font-medium tracking-wide text-sky-800">
-            Composable Personas · Modular Dart 3 Rulepacks · MCP Tool Bindings
+            {t.agentsEyebrow}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
-            Flutter AI Agents &amp; Engineering Skills
+            {t.agentsTitle}
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-600">
-            Compose specialized Flutter engineering agents by attaching modular skill packs, run live
-            AST-grounded reasoning, or export <span className="font-mono text-slate-800">AGENTS.md</span> specs
-            for external MCP IDEs.
+            {t.agentsSubtitle}
           </p>
         </div>
 
@@ -336,7 +386,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Agent Studio ({allAgents.length})
+              {t.agentsTabStudio} ({allAgents.length})
             </button>
             <button
               type="button"
@@ -347,7 +397,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Skills Library ({FLUTTER_SKILLS.length})
+              {t.agentsTabSkills} ({FLUTTER_SKILLS.length})
             </button>
           </div>
 
@@ -357,7 +407,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>New Custom Agent</span>
+            <span>{t.agentsNewCustom}</span>
           </button>
 
           <button
@@ -370,7 +420,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
             ) : (
               <Copy className="h-3.5 w-3.5 text-slate-500" />
             )}
-            <span>{copiedKey === 'agents-md' ? 'Copied AGENTS.md' : 'Copy AGENTS.md'}</span>
+            <span>{copiedKey === 'agents-md' ? t.copiedBtn : t.agentsCopySpec}</span>
           </button>
 
           <button
@@ -379,7 +429,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
           >
             <Download className="h-3.5 w-3.5 text-slate-500" />
-            <span>Export Spec</span>
+            <span>{t.agentsExportSpec}</span>
           </button>
         </div>
       </section>
@@ -563,7 +613,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                 <div className="flex items-center gap-2">
                   <Bot className="h-4 w-4 text-sky-700" />
                   <h2 className="font-display text-sm font-semibold text-slate-900">
-                    Specialized Flutter Agents
+                    {t.agentsRosterTitle}
                   </h2>
                 </div>
                 <span className="font-mono text-xs text-slate-500 tabular-nums">
@@ -589,7 +639,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                         <button
                           type="button"
                           onClick={() => handleSelectAgent(agent)}
-                          className="min-w-0 flex-1 text-left"
+                          className="min-w-0 flex-1 text-start"
                         >
                           <div className="flex items-center gap-2">
                             <span
@@ -643,7 +693,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                   <div className="flex items-center gap-2">
                     <Layers className="h-4 w-4 shrink-0 text-sky-700" />
                     <h2 className="truncate font-display text-base font-semibold text-slate-900">
-                      {activeAgent.name} — Attached Skills
+                      {activeAgent.name} — {t.agentsAttachedSkills}
                     </h2>
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
@@ -765,7 +815,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Run Agent Task
+                    {t.agentsRunTaskTab}
                   </button>
                   <button
                     type="button"
@@ -776,7 +826,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Compiled System Spec
+                    {t.agentsCompiledSpecTab}
                   </button>
                 </div>
 
@@ -793,7 +843,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                       htmlFor="agent-task-input"
                       className="block text-xs font-semibold text-slate-800"
                     >
-                      Engineering Task Prompt
+                      {t.agentsTaskLabel}
                     </label>
                     <textarea
                       id="agent-task-input"
@@ -805,6 +855,36 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                     />
                   </div>
 
+                  {/* Workspace Multi-File Context Toggle */}
+                  {workspaceFiles.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/50 px-3.5 py-2.5 text-xs">
+                      <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-900">
+                        <input
+                          type="checkbox"
+                          checked={includeWorkspaceContext}
+                          onChange={(e) => setIncludeWorkspaceContext(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-sky-700"
+                        />
+                        <FolderTree className="h-3.5 w-3.5 text-sky-700" />
+                        <span>{t.agentsWorkspaceToggle}</span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                        <span>
+                          {workspaceName} · {workspaceFiles.length} files
+                        </span>
+                        {activeWorkspaceNode && (
+                          <button
+                            type="button"
+                            onClick={() => setDartBuffer(activeWorkspaceNode.content)}
+                            className="rounded border border-sky-300 bg-white px-2 py-0.5 font-sans text-[11px] font-medium text-sky-800 hover:bg-sky-50"
+                          >
+                            Load {activeWorkspaceNode.path.split('/').pop()}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div>
                     <div className="flex items-center justify-between">
                       <label
@@ -812,7 +892,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                         className="flex items-center gap-1.5 text-xs font-semibold text-slate-800"
                       >
                         <FileCode2 className="h-3.5 w-3.5 text-sky-700" />
-                        <span>Attached Dart 3 Source Buffer</span>
+                        <span>{t.agentsDartLabel}</span>
                       </label>
                       <span className="font-mono text-[11px] text-slate-500 tabular-nums">
                         {dartBuffer.split('\n').length} lines
@@ -859,29 +939,137 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                   )}
 
                   {runOutput && (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
-                        <div className="text-xs font-semibold text-slate-900">
-                          Agent Engineering Output ·{' '}
-                          <span className="font-mono font-normal text-slate-600">
-                            {runMeta?.model} · {runMeta?.activeSkills.length ?? activeSkills.length} skills
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyText(runOutput, 'agent-output')}
-                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          {copiedKey === 'agent-output' ? (
-                            <Check className="h-3 w-3 text-emerald-700" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
+                    <div className="space-y-4">
+                      {/* Multi-File Workspace Patch Plan Extractor */}
+                      {parsedPatches.length > 0 && onApplyMultiFilePatches && (
+                        <div className="rounded-xl border border-sky-200 bg-white p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                            <div className="flex items-center gap-2">
+                              <FolderTree className="h-4 w-4 text-sky-700" />
+                              <h3 className="font-display text-sm font-semibold text-slate-900">
+                                {t.agentsPatchPlanTitle} ({parsedPatches.length})
+                              </h3>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onApplyMultiFilePatches(
+                                    parsedPatches.map((p) => ({ path: p.path, content: p.content })),
+                                    activeAgent.name,
+                                    { navigateToIde: false }
+                                  );
+                                  setPatchAppliedNotice(
+                                    `Applied ${parsedPatches.length} workspace files.`
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-50"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>{t.agentsApplyAllPatches}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onApplyMultiFilePatches(
+                                    parsedPatches.map((p) => ({ path: p.path, content: p.content })),
+                                    activeAgent.name,
+                                    { navigateToIde: true, simulatorView: true }
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                              >
+                                <Smartphone className="h-3.5 w-3.5" />
+                                <span>{t.agentsPreviewSimulator}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {patchAppliedNotice && (
+                            <div className="mt-2.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900">
+                              {patchAppliedNotice}
+                            </div>
                           )}
-                          <span>{copiedKey === 'agent-output' ? 'Copied' : 'Copy Markdown'}</span>
-                        </button>
-                      </div>
-                      <div className="prose prose-sm prose-slate max-w-none prose-pre:bg-slate-950 prose-pre:text-slate-100 prose-code:font-mono">
-                        <Markdown>{runOutput}</Markdown>
+
+                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {parsedPatches.map((patch) => (
+                              <div
+                                key={patch.path}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate font-mono font-semibold text-slate-900">
+                                    {patch.path}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                    {patch.language} · {patch.lineCount} lines
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onApplyMultiFilePatches(
+                                      [{ path: patch.path, content: patch.content }],
+                                      activeAgent.name,
+                                      { navigateToIde: false }
+                                    );
+                                    setPatchAppliedNotice(`Applied ${patch.path}`);
+                                  }}
+                                  className="shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                                >
+                                  {t.agentsApplyWorkspace}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                          <div className="text-xs font-semibold text-slate-900">
+                            Agent Engineering Output ·{' '}
+                            <span className="font-mono font-normal text-slate-600">
+                              {runMeta?.model} · {runMeta?.activeSkills.length ?? activeSkills.length} skills
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {onApplyCodeToWorkspace && parsedPatches.length === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const dartMatch = runOutput.match(/```(?:dart)?\s*\n([\s\S]*?)```/i);
+                                  const codeToApply = dartMatch?.[1]?.trim() || dartBuffer;
+                                  const slug = activeAgent.id.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+                                  onApplyCodeToWorkspace(
+                                    `lib/features/agent_${slug}/${slug}_output.dart`,
+                                    codeToApply,
+                                    activeAgent.name
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-sky-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-800"
+                              >
+                                <FileCode2 className="h-3 w-3" />
+                                <span>{t.agentsApplyWorkspace}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(runOutput, 'agent-output')}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              {copiedKey === 'agent-output' ? (
+                                <Check className="h-3 w-3 text-emerald-700" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>{copiedKey === 'agent-output' ? t.copiedBtn : 'Copy Markdown'}</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div className="prose prose-sm prose-slate max-w-none prose-pre:bg-slate-950 prose-pre:text-slate-100 prose-code:font-mono">
+                          <Markdown>{runOutput}</Markdown>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -921,7 +1109,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
           {/* Search + Category Filter Strip */}
           <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center">
             <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <label htmlFor="skills-search-input" className="sr-only">
                 Search Flutter engineering skills
               </label>
@@ -931,7 +1119,7 @@ export default function AgentsSkillsTab({ onSelectMcpTool }: AgentsSkillsTabProp
                 value={skillQuery}
                 onChange={(e) => setSkillQuery(e.target.value)}
                 placeholder="Search skills by capability, package rule, or MCP tool (e.g., Riverpod, Isolate, audit_flutter_code)..."
-                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pe-3 ps-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
               />
             </div>
 

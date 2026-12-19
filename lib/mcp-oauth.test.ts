@@ -6,6 +6,7 @@ import {
   exchangeAuthorizationCode,
   exchangeRefreshToken,
   getOAuthPasscodeStatus,
+  inspectJwtAccessToken,
   issueAuthorizationCode,
   resetClaimedPasscodeForTests,
   revokeMcpToken,
@@ -161,4 +162,31 @@ test('supports confidential client_secret_post authentication on token exchange'
     audience: 'https://example.com/api/mcp',
   });
   assert.equal(missingSecret.ok, false);
+
+  const authResOk = issueAuthorizationCode({
+    clientId: reg.client.client_id,
+    redirectUri: 'http://localhost:3000/callback',
+    codeChallenge: computePkceS256Challenge(verifier),
+    codeChallengeMethod: 'S256',
+  });
+  assert.equal(authResOk.ok, true);
+  if (!authResOk.ok) return;
+
+  const exchanged = exchangeAuthorizationCode({
+    code: authResOk.code,
+    clientId: reg.client.client_id,
+    redirectUri: 'http://localhost:3000/callback',
+    codeVerifier: verifier,
+    clientSecret: reg.client.client_secret,
+    issuer: 'https://example.com',
+    audience: 'https://example.com/api/mcp',
+  });
+  assert.equal(exchanged.ok, true);
+  if (!exchanged.ok) return;
+  assert.ok(exchanged.tokenResponse.refresh_token.startsWith('mcpr_v2.'));
+
+  const inspected = inspectJwtAccessToken(exchanged.tokenResponse.access_token);
+  assert.ok(inspected);
+  assert.equal(inspected?.clientId, reg.client.client_id);
+  assert.equal(inspected?.isExpired, false);
 });

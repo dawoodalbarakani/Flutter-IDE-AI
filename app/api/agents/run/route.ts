@@ -9,6 +9,7 @@ import {
   runSkillPreflightAudit,
 } from '@/lib/flutter-agents';
 import { runAgentWithSkills } from '@/lib/gemini';
+import { isSafeFlutterFilePath, normalizeFlutterFilePath } from '@/lib/workspace-files';
 
 interface AgentRunRequestBody {
   agentId?: string;
@@ -23,6 +24,11 @@ interface AgentRunRequestBody {
   enabledSkillIds?: string[];
   task?: string;
   dartCode?: string;
+  workspaceContext?: {
+    workspaceName?: string;
+    pubspecYaml?: string;
+    files?: Array<{ path?: string; content?: string }>;
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -48,6 +54,29 @@ export async function POST(req: NextRequest) {
     4000
   );
   const boundedDart = dartCode.slice(0, 20000);
+
+  const rawCtx = body.workspaceContext;
+  const sanitizedWorkspaceContext = rawCtx
+    ? {
+        workspaceName:
+          typeof rawCtx.workspaceName === 'string'
+            ? rawCtx.workspaceName.trim().slice(0, 120)
+            : undefined,
+        pubspecYaml:
+          typeof rawCtx.pubspecYaml === 'string'
+            ? rawCtx.pubspecYaml.slice(0, 8000)
+            : undefined,
+        files: Array.isArray(rawCtx.files)
+          ? rawCtx.files
+              .slice(0, 12)
+              .map((f) => ({
+                path: normalizeFlutterFilePath(String(f?.path ?? '')),
+                content: String(f?.content ?? '').slice(0, 8000),
+              }))
+              .filter((f) => isSafeFlutterFilePath(f.path) && f.content.trim().length > 0)
+          : [],
+      }
+    : undefined;
 
   const builtIn = BUILTIN_FLUTTER_AGENTS.find((a) => a.id === body.agentId);
   const agent = builtIn
@@ -75,7 +104,8 @@ export async function POST(req: NextRequest) {
     activeSkills,
     boundedTask,
     boundedDart,
-    preflight
+    preflight,
+    sanitizedWorkspaceContext
   );
 
   try {

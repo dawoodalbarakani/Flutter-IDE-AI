@@ -300,7 +300,23 @@ function signAccessToken(params: {
 }
 
 function issueRefreshToken(record: Omit<RefreshTokenRecord, 'tokenHash' | 'expiresAtMs'>): string {
-  const raw = `mcpr_${base64UrlEncode(crypto.randomBytes(32))}`;
+  const jti = crypto.randomUUID();
+  const expiresAtMs = Date.now() + REFRESH_TOKEN_TTL_MS;
+  const payloadB64 = base64UrlEncode(
+    JSON.stringify({
+      jti,
+      clientId: record.clientId,
+      scopes: record.scopes,
+      subject: record.subject,
+      resource: record.resource,
+      expMs: expiresAtMs,
+    })
+  );
+  const sig = crypto
+    .createHmac('sha256', getState().signingSecret)
+    .update(payloadB64)
+    .digest();
+  const raw = `mcpr_v2.${payloadB64}.${base64UrlEncode(sig)}`;
   const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
   const state = getState();
   if (state.refreshTokens.size >= MAX_CODES) {
@@ -310,9 +326,71 @@ function issueRefreshToken(record: Omit<RefreshTokenRecord, 'tokenHash' | 'expir
   state.refreshTokens.set(tokenHash, {
     ...record,
     tokenHash,
-    expiresAtMs: Date.now() + REFRESH_TOKEN_TTL_MS,
+    expiresAtMs,
   });
   return raw;
+}
+
+function verifyStatelessRefreshToken(rawToken: string): {
+  jti: string;
+  clientId: string;
+  scopes: McpOAuthScope[];
+  subject: string;
+  resource?: string;
+  expMs: number;
+} | null {
+  if (!rawToken.startsWith('mcpr_v2.')) return null;
+  const parts = rawToken.split('.');
+  if (parts.length !== 3) return null;
+  const [, payloadB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getState().signingSecret)
+    .update(payloadB64)
+    .digest();
+  let providedSig: Buffer;
+  try {
+    providedSig = base64UrlDecode(sigB64);
+  } catch {
+    return null;
+  }
+  if (providedSig.length !== expectedSig.length || !crypto.timingSafeEqual(providedSig, expectedSig)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(base64UrlDecode(payloadB64).toString('utf8')) as {
+      jti?: unknown;
+      clientId?: unknown;
+      scopes?: unknown;
+      subject?: unknown;
+      resource?: unknown;
+      expMs?: unknown;
+    };
+    if (
+      typeof parsed.jti !== 'string' ||
+      typeof parsed.clientId !== 'string' ||
+      typeof parsed.subject !== 'string' ||
+      typeof parsed.expMs !== 'number' ||
+      !Array.isArray(parsed.scopes)
+    ) {
+      return null;
+    }
+    if (getState().revokedJtis.has(parsed.jti) || Date.now() > parsed.expMs) {
+      return null;
+    }
+    const validScopes = parsed.scopes.filter((s): s is McpOAuthScope =>
+      MCP_OAUTH_SCOPES.includes(s as McpOAuthScope)
+    );
+    return {
+      jti: parsed.jti,
+      clientId: parsed.clientId,
+      scopes: validScopes.length > 0 ? validScopes : [...MCP_OAUTH_SCOPES],
+      subject: parsed.subject,
+      resource: typeof parsed.resource === 'string' ? parsed.resource : undefined,
+      expMs: parsed.expMs,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export interface TokenExchangeSuccess {
@@ -438,9 +516,25 @@ export function exchangeRefreshToken(input: {
 }): TokenExchangeSuccess | TokenExchangeError {
   const tokenHash = crypto.createHash('sha256').update(input.refreshToken).digest('hex');
   const state = getState();
-  const record = state.refreshTokens.get(tokenHash);
+  const inMemRecord = state.refreshTokens.get(tokenHash);
   // Rotate refresh token: revoke previous token immediately
   state.refreshTokens.delete(tokenHash);
+
+  const statelessRecord = verifyStatelessRefreshToken(input.refreshToken);
+  if (statelessRecord) {
+    state.revokedJtis.set(statelessRecord.jti, Math.floor(statelessRecord.expMs / 1000));
+  }
+
+  const record = inMemRecord ?? (statelessRecord
+    ? {
+        tokenHash,
+        clientId: statelessRecord.clientId,
+        scopes: statelessRecord.scopes,
+        subject: statelessRecord.subject,
+        resource: statelessRecord.resource,
+        expiresAtMs: statelessRecord.expMs,
+      }
+    : null);
 
   if (!record || Date.now() > record.expiresAtMs) {
     return {
@@ -634,7 +728,13 @@ export function revokeMcpToken(rawToken: string): boolean {
   const state = getState();
   if (trimmed.startsWith('mcpr_')) {
     const hash = crypto.createHash('sha256').update(trimmed).digest('hex');
-    return state.refreshTokens.delete(hash);
+    const deletedInMem = state.refreshTokens.delete(hash);
+    const stateless = verifyStatelessRefreshToken(trimmed);
+    if (stateless) {
+      state.revokedJtis.set(stateless.jti, Math.floor(stateless.expMs / 1000));
+      return true;
+    }
+    return deletedInMem;
   }
 
   const verified = verifyAccessToken(`Bearer ${trimmed}`);
@@ -643,4 +743,39 @@ export function revokeMcpToken(rawToken: string): boolean {
     return true;
   }
   return false;
+}
+
+export interface InspectedOAuthSession {
+  sub: string;
+  clientId: string;
+  scopes: string[];
+  jti: string;
+  iat: number;
+  exp: number;
+  remainingSeconds: number;
+  isExpired: boolean;
+}
+
+export function inspectJwtAccessToken(rawToken: string | null | undefined): InspectedOAuthSession | null {
+  if (!rawToken) return null;
+  const parts = rawToken.trim().split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const payload = JSON.parse(base64UrlDecode(parts[1]).toString('utf8')) as Record<string, unknown>;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+    const iat = typeof payload.iat === 'number' ? payload.iat : 0;
+    return {
+      sub: typeof payload.sub === 'string' ? payload.sub : 'workspace-owner',
+      clientId: typeof payload.client_id === 'string' ? payload.client_id : 'unknown',
+      scopes: typeof payload.scope === 'string' ? payload.scope.split(/\s+/).filter(Boolean) : [],
+      jti: typeof payload.jti === 'string' ? payload.jti : 'unknown',
+      iat,
+      exp,
+      remainingSeconds: Math.max(0, exp - nowSec),
+      isExpired: exp <= nowSec,
+    };
+  } catch {
+    return null;
+  }
 }

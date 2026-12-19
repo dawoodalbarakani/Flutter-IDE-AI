@@ -27,7 +27,7 @@ test('MCP initialize returns protocol version and IDE realtime stream capabiliti
   assert.equal(result.capabilities.experimental?.ideRealtimeStream?.endpoint, '/api/mcp/ide-stream');
 });
 
-test('MCP tools/list returns all 13 specialized Flutter engineering & IDE tools', async () => {
+test('MCP tools/list returns all 18 specialized Flutter engineering & IDE tools', async () => {
   const res = await handleMcpJsonRpc({
     jsonrpc: '2.0',
     id: 2,
@@ -36,12 +36,17 @@ test('MCP tools/list returns all 13 specialized Flutter engineering & IDE tools'
 
   const result = res.result as { tools: Array<{ name: string }> };
   assert.equal(result.tools.length, MCP_TOOLS.length);
-  assert.equal(result.tools.length, 13);
+  assert.equal(result.tools.length, 18);
   assert.equal(result.tools.some((t) => t.name === 'push_ide_code_suggestion'), true);
   assert.equal(result.tools.some((t) => t.name === 'highlight_null_safety_issues'), true);
   assert.equal(result.tools.some((t) => t.name === 'stream_performance_tips'), true);
   assert.equal(result.tools.some((t) => t.name === 'analyze_flutter_project'), true);
   assert.equal(result.tools.some((t) => t.name === 'check_architecture_compliance'), true);
+  assert.equal(result.tools.some((t) => t.name === 'run_remote_flutter_tests'), true);
+  assert.equal(result.tools.some((t) => t.name === 'list_workspace_files'), true);
+  assert.equal(result.tools.some((t) => t.name === 'read_workspace_file'), true);
+  assert.equal(result.tools.some((t) => t.name === 'write_workspace_file'), true);
+  assert.equal(result.tools.some((t) => t.name === 'delete_workspace_file'), true);
 });
 
 test('MCP tools/call audit_flutter_code detects issues and applies autoFix', async () => {
@@ -288,3 +293,103 @@ test('MCP rejects remote engine tool calls when the integration is not configure
   assert.equal(res.error?.code, -32601);
 });
 
+test('MCP tools/call run_remote_flutter_tests executes sandbox tests remotely', async () => {
+  const res = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 43,
+    method: 'tools/call',
+    params: {
+      name: 'run_remote_flutter_tests',
+      arguments: {
+        dartCode: '@riverpod class Items extends _$Items { FutureOr<List<String>> build() async { final cancelToken = CancelToken(); ref.onDispose(cancelToken.cancel); return AsyncValue.guard(() async => []); } }',
+        suitePreset: 'riverpod_notifier',
+        targetPlatform: 'ios',
+      },
+    },
+  });
+  assert.equal(res.error, undefined);
+  const result = res.result as { content: Array<{ text: string }> };
+  const parsed = JSON.parse(result.content[0].text);
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.environment.isolatedExecution, true);
+  assert.ok(parsed.summary.passed >= 3);
+});
+
+test('MCP workspace tools read, write, list, reject traversal, publish SSE patch, and protect pubspec.yaml', async () => {
+  const channel = 'test-workspace-mcp-channel';
+  clearIdeChannel(channel);
+
+  const listBefore = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 50,
+    method: 'tools/call',
+    params: { name: 'list_workspace_files', arguments: { channel } },
+  });
+  assert.equal(listBefore.error, undefined);
+
+  const writeRes = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 51,
+    method: 'tools/call',
+    params: {
+      name: 'write_workspace_file',
+      arguments: {
+        channel,
+        path: 'lib/features/profile/profile_card.dart',
+        content: "import 'package:flutter/material.dart';\nclass ProfileCard extends StatelessWidget { const ProfileCard({super.key}); @override Widget build(BuildContext context) => const Text('OK'); }\n",
+        summary: 'Add ProfileCard component from mobile chat',
+      },
+    },
+  });
+  assert.equal(writeRes.error, undefined);
+
+  const readRes = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 52,
+    method: 'tools/call',
+    params: {
+      name: 'read_workspace_file',
+      arguments: { channel, path: 'lib/features/profile/profile_card.dart' },
+    },
+  });
+  const readPayload = JSON.parse(
+    (readRes.result as { content: Array<{ text: string }> }).content[0].text
+  );
+  assert.match(readPayload.content, /class ProfileCard/);
+
+  const history = getIdeChannelHistory(channel);
+  assert.equal(history.some((e) => e.type === 'code_suggestion'), true);
+
+  const traversalRes = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 53,
+    method: 'tools/call',
+    params: {
+      name: 'write_workspace_file',
+      arguments: { channel, path: '../secrets.env', content: 'oops' },
+    },
+  });
+  assert.equal(traversalRes.error?.code, -32602);
+
+  const deletePubspec = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 54,
+    method: 'tools/call',
+    params: {
+      name: 'delete_workspace_file',
+      arguments: { channel, path: 'pubspec.yaml' },
+    },
+  });
+  assert.equal(deletePubspec.error?.code, -32602);
+
+  const deleteCreated = await handleMcpJsonRpc({
+    jsonrpc: '2.0',
+    id: 55,
+    method: 'tools/call',
+    params: {
+      name: 'delete_workspace_file',
+      arguments: { channel, path: 'lib/features/profile/profile_card.dart' },
+    },
+  });
+  assert.equal(deleteCreated.error, undefined);
+});

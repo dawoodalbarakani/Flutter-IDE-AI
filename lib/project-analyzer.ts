@@ -825,3 +825,222 @@ export function analyzeFlutterProject(
     overallScore,
   };
 }
+
+export interface PubspecUpgradeCandidate {
+  name: string;
+  section: 'dependencies' | 'dev_dependencies';
+  declaredConstraint: string;
+  recommendedConstraint: string;
+  isOutdated: boolean;
+  isMajorUpgrade: boolean;
+  isPinnedAny: boolean;
+  line: number;
+  breakingChanges: string[];
+  migrationNotes: string;
+}
+
+export interface PubspecUpgradeReport {
+  packageCount: number;
+  upToDateCount: number;
+  safeUpgradeCount: number;
+  majorUpgradeCount: number;
+  candidates: PubspecUpgradeCandidate[];
+}
+
+const UPGRADE_BREAKING_GUIDANCE: Record<
+  string,
+  { breakingChanges: string[]; migrationNotes: string }
+> = {
+  flutter_riverpod: {
+    breakingChanges: [
+      'v2.6+ deprecates legacy StateProvider/StateNotifier patterns in favor of @riverpod Notifier/AsyncNotifier.',
+      'AutoDispose providers require ref.onDispose() for Dio CancelTokens and StreamControllers.',
+    ],
+    migrationNotes: 'Run `dart run custom_lint` and migrate legacy StateProvider references.',
+  },
+  riverpod_annotation: {
+    breakingChanges: [
+      'Must match flutter_riverpod major version; re-run build_runner after bumping.',
+    ],
+    migrationNotes: 'Execute `dart run build_runner build --delete-conflicting-outputs`.',
+  },
+  flutter_bloc: {
+    breakingChanges: [
+      'v9.0 removes BlocOverrides (use Bloc.observer =) and requires Dart 3 strict Event/Emitter typing.',
+      'BlocProvider.value & RepositoryProvider semantics enforce explicit generics.',
+    ],
+    migrationNotes: 'Replace BlocOverrides.runZoned with Bloc.observer = AppBlocObserver().',
+  },
+  go_router: {
+    breakingChanges: [
+      'v14+ migrates GoRouterState.location -> state.uri.toString() and updates StatefulShellRoute restoration.',
+    ],
+    migrationNotes: 'Search project for `.location` on GoRouterState and replace with `.uri`.',
+  },
+  dio: {
+    breakingChanges: [
+      'v5.0+ renames DioError -> DioException and removes FormData.fromMap legacy options.',
+    ],
+    migrationNotes: 'Rename catch (DioError e) blocks to on DioException catch (e).',
+  },
+  freezed_annotation: {
+    breakingChanges: [
+      'v3.0 aligns with Dart 3 sealed/abstract class syntax; classes now require `abstract` or `sealed` keyword.',
+    ],
+    migrationNotes: 'Prefix @freezed classes with `abstract class` or `sealed class` before running build_runner.',
+  },
+  drift: {
+    breakingChanges: [
+      'v2.20+ shifts web workers to drift_wasm and deprecates legacy Value.absent() signatures in some tables.',
+    ],
+    migrationNotes: 'Rebuild `.g.dart` DAOs with build_runner after upgrading.',
+  },
+  flutter_secure_storage: {
+    breakingChanges: [
+      'v9+ defaults AndroidOptions(encryptedSharedPreferences: true); test existing key migration on upgrade.',
+    ],
+    migrationNotes: 'Set resetOnError: true inside AndroidOptions for smooth keystore recovery.',
+  },
+  intl: {
+    breakingChanges: [
+      'v0.20+ tracks Flutter 3.29 flutter_localizations pin; run `flutter pub upgrade` alongside SDK bump.',
+    ],
+    migrationNotes: 'If using flutter_localizations from SDK, use `intl: any` or match SDK pin (`^0.20.2`).',
+  },
+  very_good_analysis: {
+    breakingChanges: [
+      'v7.0 enables stricter Dart 3.5+ rules (unawaited_futures, discarded_futures, specify_nonobvious_property_types).',
+    ],
+    migrationNotes: 'Run `flutter analyze` after upgrading and resolve new strict lint diagnostics.',
+  },
+  flutter_lints: {
+    breakingChanges: [
+      'v5.0 enforces use_super_parameters and strict Flutter 3.24+ widget deprecations.',
+    ],
+    migrationNotes: 'Run `dart fix --apply` to automatically modernize super.key constructors.',
+  },
+};
+
+export function analyzePubspecUpgrades(yamlSource: string): PubspecUpgradeReport {
+  const audit = auditPubspecOutdatedAndConflicts(yamlSource);
+  const lines = yamlSource.split('\n');
+  const lineIndexMap = new Map<string, number>();
+  lines.forEach((line, idx) => {
+    const m = line.match(/^\s{2}([a-zA-Z0-9_]+)\s*:/);
+    if (m?.[1]) lineIndexMap.set(m[1], idx + 1);
+  });
+
+  const candidates: PubspecUpgradeCandidate[] = [];
+  const entries: Array<{ name: string; constraint: string; section: 'dependencies' | 'dev_dependencies' }> = [
+    ...Object.entries(audit.dependencies).map(([name, constraint]) => ({
+      name,
+      constraint,
+      section: 'dependencies' as const,
+    })),
+    ...Object.entries(audit.devDependencies).map(([name, constraint]) => ({
+      name,
+      constraint,
+      section: 'dev_dependencies' as const,
+    })),
+  ];
+
+  for (const item of entries) {
+    if (item.name === 'flutter' || item.name === 'flutter_test' || item.name === 'flutter_localizations') {
+      continue;
+    }
+    const baseline = MODERN_PACKAGE_BASELINES[item.name];
+    if (!baseline) continue;
+
+    const declaredTuple = parseSemverTuple(item.constraint);
+    const latestTuple = parseSemverTuple(baseline.latest);
+    const isPinnedAny = item.constraint === 'any';
+
+    let isOutdated = isPinnedAny;
+    let isMajorUpgrade = isPinnedAny;
+
+    if (declaredTuple && latestTuple) {
+      if (declaredTuple.major < latestTuple.major) {
+        isOutdated = true;
+        isMajorUpgrade = true;
+      } else if (
+        declaredTuple.major === latestTuple.major &&
+        declaredTuple.minor < latestTuple.minor
+      ) {
+        isOutdated = true;
+      } else if (
+        declaredTuple.major === latestTuple.major &&
+        declaredTuple.minor === latestTuple.minor &&
+        declaredTuple.patch < latestTuple.patch
+      ) {
+        isOutdated = true;
+      }
+    }
+
+    const guidance = UPGRADE_BREAKING_GUIDANCE[item.name];
+    candidates.push({
+      name: item.name,
+      section: item.section,
+      declaredConstraint: item.constraint,
+      recommendedConstraint: baseline.latest,
+      isOutdated,
+      isMajorUpgrade,
+      isPinnedAny,
+      line: lineIndexMap.get(item.name) ?? 1,
+      breakingChanges: isMajorUpgrade ? (guidance?.breakingChanges ?? [baseline.reason]) : [],
+      migrationNotes: guidance?.migrationNotes ?? baseline.reason,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.isMajorUpgrade !== b.isMajorUpgrade) return a.isMajorUpgrade ? -1 : 1;
+    if (a.isOutdated !== b.isOutdated) return a.isOutdated ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  const outdated = candidates.filter((c) => c.isOutdated);
+  const majorUpgradeCount = outdated.filter((c) => c.isMajorUpgrade).length;
+  const safeUpgradeCount = outdated.length - majorUpgradeCount;
+  const upToDateCount = candidates.length - outdated.length;
+
+  return {
+    packageCount: candidates.length,
+    upToDateCount,
+    safeUpgradeCount,
+    majorUpgradeCount,
+    candidates,
+  };
+}
+
+export function applyPubspecUpgrades(
+  yamlSource: string,
+  upgrades: Array<{ name: string; version: string }>
+): { pubspecYaml: string; upgradedCount: number } {
+  const lines = yamlSource.split('\n');
+  let upgradedCount = 0;
+
+  for (const up of upgrades) {
+    const cleanName = up.name.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (!cleanName) continue;
+    const cleanConstraint = up.version.trim().startsWith('^')
+      ? up.version.trim()
+      : `^${up.version.trim()}`;
+
+    const regex = new RegExp(`^(\\s{2})${cleanName}\\s*:\\s*(.*)$`);
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = lines[i].match(regex);
+      if (m) {
+        const nextLine = `${m[1]}${cleanName}: ${cleanConstraint}`;
+        if (lines[i] !== nextLine) {
+          lines[i] = nextLine;
+          upgradedCount += 1;
+        }
+        break;
+      }
+    }
+  }
+
+  return {
+    pubspecYaml: lines.join('\n'),
+    upgradedCount,
+  };
+}

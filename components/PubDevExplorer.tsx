@@ -3,15 +3,22 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Check,
   Copy,
   ExternalLink,
   Minus,
   Package,
+  PackagePlus,
   Plus,
   Search,
+  ShieldAlert,
+  Wand2,
 } from 'lucide-react';
 import { CURATED_PUB_PACKAGES, PubPackageInsight } from '@/lib/flutter-knowledge';
+import { useI18n } from '@/lib/i18n';
+import { analyzePubspecUpgrades, applyPubspecUpgrades } from '@/lib/project-analyzer';
+import { SAMPLE_WORKSPACES } from '@/lib/sample-workspaces';
 import { buildPubspecDependenciesYaml } from '@/lib/workbench-helpers';
 
 const CATEGORIES = [
@@ -31,7 +38,18 @@ interface LiveLookupResult {
   package: Record<string, unknown>;
 }
 
-export default function PubDevExplorer() {
+interface PubDevExplorerProps {
+  onAddPackageToWorkspace?: (name: string, version: string, isDev?: boolean) => void;
+  currentPubspecYaml?: string;
+  onApplyUpgradedPubspec?: (nextYaml: string) => void;
+}
+
+export default function PubDevExplorer({
+  onAddPackageToWorkspace,
+  currentPubspecYaml,
+  onApplyUpgradedPubspec,
+}: PubDevExplorerProps = {}) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');
   const [selectedPkg, setSelectedPkg] = useState<PubPackageInsight>(CURATED_PUB_PACKAGES[0]);
@@ -46,6 +64,34 @@ export default function PubDevExplorer() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPkg, setCopiedPkg] = useState<string | null>(null);
+  const [upgradeNotice, setUpgradeNotice] = useState<string | null>(null);
+
+  const effectivePubspecYaml = currentPubspecYaml || SAMPLE_WORKSPACES[0].pubspecYaml;
+  const upgradeReport = useMemo(
+    () => analyzePubspecUpgrades(effectivePubspecYaml),
+    [effectivePubspecYaml]
+  );
+
+  const handleApplySafeUpgrades = () => {
+    const safeCandidates = upgradeReport.candidates.filter((c) => c.isOutdated && !c.isMajorUpgrade);
+    if (safeCandidates.length === 0) return;
+    const res = applyPubspecUpgrades(
+      effectivePubspecYaml,
+      safeCandidates.map((c) => ({ name: c.name, version: c.recommendedConstraint }))
+    );
+    if (res.upgradedCount > 0) {
+      onApplyUpgradedPubspec?.(res.pubspecYaml);
+      setUpgradeNotice(`Applied ${res.upgradedCount} non-breaking upgrade(s) to pubspec.yaml.`);
+    }
+  };
+
+  const handleApplySingleUpgrade = (name: string, version: string) => {
+    const res = applyPubspecUpgrades(effectivePubspecYaml, [{ name, version }]);
+    if (res.upgradedCount > 0) {
+      onApplyUpgradedPubspec?.(res.pubspecYaml);
+      setUpgradeNotice(`Upgraded ${name} to ${version} in workspace pubspec.yaml.`);
+    }
+  };
 
   const filteredCurated = CURATED_PUB_PACKAGES.filter((pkg) => {
     const matchesCategory = category === 'All' || pkg.category === category;
@@ -131,21 +177,20 @@ export default function PubDevExplorer() {
     null;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 lg:flex-row lg:items-center">
+    <div className="min-w-0 space-y-6">
+      <div className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 lg:flex-row lg:items-center">
         <div>
           <h1 className="font-display text-xl font-bold text-slate-900">
-            pub.dev Package Intelligence &amp; pubspec.yaml Stack Builder
+            {t.pubdevTitle}
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Live pub.dev registry resolution paired with architectural usage rules, compatibility
-            warnings, and curated Dart 3 snippets
+            {t.pubdevSubtitle}
           </p>
         </div>
 
         <form onSubmit={handleLiveLookup} className="flex w-full max-w-md items-center gap-2">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <label htmlFor="pubdev-search" className="sr-only">
               Search or query any pub.dev package slug
             </label>
@@ -155,7 +200,7 @@ export default function PubDevExplorer() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search or query pub.dev slug (e.g. cached_network_image)"
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-700 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pe-3 ps-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-700 focus:outline-none"
             />
           </div>
           <button
@@ -163,10 +208,115 @@ export default function PubDevExplorer() {
             disabled={searching}
             className="shrink-0 whitespace-nowrap rounded-lg bg-sky-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-800 disabled:opacity-50"
           >
-            {searching ? 'Querying...' : 'Query pub.dev'}
+            {searching ? 'Querying...' : t.pubdevSearchBtn}
           </button>
         </form>
       </div>
+
+      {/* In-App pub.dev Dependency Upgrader & Breaking-Change Check */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <ArrowUpCircle className="h-4 w-4 shrink-0 text-sky-700" />
+              <h2 className="font-display text-sm font-semibold text-slate-900">
+                {t.pubdevUpgraderTitle}
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">{t.pubdevUpgraderSubtitle}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span className="font-mono text-xs text-emerald-700 tabular-nums">
+              {upgradeReport.upToDateCount} current
+            </span>
+            <span className="text-slate-300">·</span>
+            <span className="font-mono text-xs text-sky-800 tabular-nums">
+              {upgradeReport.safeUpgradeCount} safe
+            </span>
+            <span className="text-slate-300">·</span>
+            <span className="font-mono text-xs text-amber-800 tabular-nums">
+              {upgradeReport.majorUpgradeCount} major
+            </span>
+            {upgradeReport.safeUpgradeCount > 0 && onApplyUpgradedPubspec && (
+              <button
+                type="button"
+                onClick={handleApplySafeUpgrades}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                <span>{t.pubdevApplySafeUpgrades}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {upgradeNotice && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-900">
+            {upgradeNotice}
+          </div>
+        )}
+
+        {upgradeReport.candidates.filter((c) => c.isOutdated).length === 0 ? (
+          <div className="text-xs text-emerald-800">{t.pubdevNoUpgrades}</div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {upgradeReport.candidates
+              .filter((c) => c.isOutdated)
+              .map((cand) => (
+                <div
+                  key={cand.name}
+                  className={`min-w-0 flex flex-col justify-between gap-2.5 rounded-lg border p-3.5 text-xs ${
+                    cand.isMajorUpgrade
+                      ? 'border-amber-200 bg-amber-50/50'
+                      : 'border-slate-200 bg-slate-50/70'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono break-words">
+                        <span className="font-bold text-slate-900">{cand.name}</span>
+                        <span className="text-slate-500">
+                          {cand.declaredConstraint} &rarr;{' '}
+                          <strong className="text-sky-800">{cand.recommendedConstraint}</strong>
+                        </span>
+                      </div>
+                      {cand.isMajorUpgrade && (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          <span>{t.pubdevBreakingBadge}</span>
+                        </span>
+                      )}
+                    </div>
+                    {cand.breakingChanges.length > 0 && (
+                      <ul className="space-y-0.5 text-[11px] text-amber-900">
+                        {cand.breakingChanges.map((bc, idx) => (
+                          <li key={idx}>• {bc}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="text-[11px] text-slate-600">{cand.migrationNotes}</p>
+                  </div>
+
+                  {onApplyUpgradedPubspec && (
+                    <div className="flex items-center justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleApplySingleUpgrade(cand.name, cand.recommendedConstraint)
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                      >
+                        <ArrowUpCircle className="h-3 w-3 text-sky-700" />
+                        <span>{t.pubdevUpgradeBtn}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        )}
+      </section>
 
       {searchError && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
@@ -189,25 +339,39 @@ export default function PubDevExplorer() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {liveVersion && typeof livePkg.name === 'string' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopySnippet(
-                      `${String(livePkg.name)}: ^${liveVersion}`,
-                      `live-yaml-${String(livePkg.name)}`
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  {copiedPkg === `live-yaml-${String(livePkg.name)}` ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
+                <>
+                  {onAddPackageToWorkspace && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAddPackageToWorkspace(String(livePkg.name), liveVersion, false)
+                      }
+                      className="inline-flex items-center gap-1 rounded-md bg-sky-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-800"
+                    >
+                      <PackagePlus className="h-3 w-3" />
+                      <span>{t.pubdevAddToPubspec}</span>
+                    </button>
                   )}
-                  <span>
-                    {copiedPkg === `live-yaml-${String(livePkg.name)}` ? 'Copied' : 'Copy YAML'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopySnippet(
+                        `${String(livePkg.name)}: ^${liveVersion}`,
+                        `live-yaml-${String(livePkg.name)}`
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {copiedPkg === `live-yaml-${String(livePkg.name)}` ? (
+                      <Check className="h-3 w-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>
+                      {copiedPkg === `live-yaml-${String(livePkg.name)}` ? 'Copied' : 'Copy YAML'}
+                    </span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -261,8 +425,8 @@ export default function PubDevExplorer() {
       </div>
 
       {/* Curated Ecosystem Matrix + Detail Inspector */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-7">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <div className="min-w-0 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white lg:col-span-7">
           {filteredCurated.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
               No curated ecosystem entries match &ldquo;{query}&rdquo;. Click{' '}
@@ -281,7 +445,7 @@ export default function PubDevExplorer() {
                   <button
                     type="button"
                     onClick={() => setSelectedPkg(pkg)}
-                    className="min-w-0 flex-1 text-left"
+                    className="min-w-0 flex-1 text-start"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-sm font-bold text-slate-900">{pkg.name}</span>
@@ -331,10 +495,10 @@ export default function PubDevExplorer() {
         </div>
 
         {/* Right Detail Panel + Live pubspec Stack Builder */}
-        <div className="space-y-6 lg:col-span-5">
-          <div className="rounded-xl border border-slate-200 bg-white p-6">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
-              <div>
+        <div className="min-w-0 space-y-6 lg:col-span-5">
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
                 <div className="font-mono text-xs text-sky-700">
                   {effectivePkg.category} · v{effectivePkg.latestVersion}
                 </div>
@@ -342,28 +506,46 @@ export default function PubDevExplorer() {
                   {effectivePkg.name}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  handleCopySnippet(
-                    `${effectivePkg.name}: ^${effectivePkg.latestVersion}`,
-                    `yaml-${effectivePkg.name}`
-                  )
-                }
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                {copiedPkg === `yaml-${effectivePkg.name}` ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>Copied YAML</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>Copy Dependency</span>
-                  </>
+              <div className="flex flex-wrap items-center gap-2">
+                {onAddPackageToWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAddPackageToWorkspace(
+                        effectivePkg.name,
+                        effectivePkg.latestVersion,
+                        effectivePkg.category === 'Testing' || effectivePkg.name === 'very_good_analysis'
+                      )
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t.pubdevAddToPubspec}</span>
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopySnippet(
+                      `${effectivePkg.name}: ^${effectivePkg.latestVersion}`,
+                      `yaml-${effectivePkg.name}`
+                    )
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {copiedPkg === `yaml-${effectivePkg.name}` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>Copied YAML</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Dependency</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 space-y-4 text-xs leading-relaxed">
@@ -392,7 +574,7 @@ export default function PubDevExplorer() {
                     {copiedPkg === `code-${effectivePkg.name}` ? 'Copied' : 'Copy Snippet'}
                   </button>
                 </div>
-                <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs text-sky-200">
+                <pre className="max-w-full overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs text-sky-200">
                   {effectivePkg.snippet}
                 </pre>
               </div>
@@ -440,7 +622,7 @@ export default function PubDevExplorer() {
               </div>
             )}
 
-            <pre className="max-h-60 overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100">
+            <pre className="max-h-60 max-w-full overflow-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100">
               {pubspecBundle.yamlBlock}
             </pre>
           </div>

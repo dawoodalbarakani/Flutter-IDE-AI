@@ -92,3 +92,68 @@ export async function authorizeWorkbenchOAuth2(params: {
       .filter(Boolean),
   };
 }
+
+export interface BrowserJwtDebugClaims {
+  sub: string;
+  clientId: string;
+  scopes: string[];
+  jti: string;
+  iat: number;
+  exp: number;
+  remainingSeconds: number;
+  isExpired: boolean;
+}
+
+export function decodeJwtClaimsForDebug(token: string | null | undefined): BrowserJwtDebugClaims | null {
+  if (!token) return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+    const jsonStr = atob(normalized + pad);
+    const payload = JSON.parse(jsonStr) as Record<string, unknown>;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+    const iat = typeof payload.iat === 'number' ? payload.iat : 0;
+    return {
+      sub: typeof payload.sub === 'string' ? payload.sub : 'workspace-owner',
+      clientId: typeof payload.client_id === 'string' ? payload.client_id : 'unknown',
+      scopes: typeof payload.scope === 'string' ? payload.scope.split(/\s+/).filter(Boolean) : [],
+      jti: typeof payload.jti === 'string' ? payload.jti : 'unknown',
+      iat,
+      exp,
+      remainingSeconds: Math.max(0, exp - nowSec),
+      isExpired: exp <= nowSec,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshBrowserOAuthSession(
+  current: OAuthSessionCredentials
+): Promise<OAuthSessionCredentials> {
+  const tokenRes = await fetch('/api/mcp/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: current.refreshToken,
+      client_id: current.clientId,
+    }).toString(),
+  });
+  const tokenJson = await tokenRes.json();
+  if (!tokenRes.ok || !tokenJson?.access_token) {
+    throw new Error(tokenJson?.error_description || 'Refresh token rotation failed.');
+  }
+  return {
+    accessToken: tokenJson.access_token,
+    refreshToken: tokenJson.refresh_token || current.refreshToken,
+    clientId: current.clientId,
+    scopes: String(tokenJson.scope ?? current.scopes.join(' '))
+      .split(/\s+/)
+      .filter(Boolean),
+  };
+}
+

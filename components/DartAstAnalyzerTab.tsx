@@ -34,15 +34,50 @@ import {
   DartAstNode,
   runDartAstAnalysis,
 } from '@/lib/dart-ast-linter';
+import { useI18n } from '@/lib/i18n';
 import { buildLineDiffPreview } from '@/lib/workbench-helpers';
+import type { WorkspaceFileNode } from '@/lib/workspace-files';
 
 type InspectorSubTab = 'diagnostics' | 'ast_outline' | 'rules';
 type KindFilter = 'all' | AstFindingKind;
 type SeverityFilter = 'all' | 'error' | 'warning' | 'info';
 
-export default function DartAstAnalyzerTab() {
+interface DartAstAnalyzerTabProps {
+  workspaceFiles?: WorkspaceFileNode[];
+  activeWorkspaceFilePath?: string;
+  onSaveToWorkspace?: (filePath: string, content: string, navigateToIde?: boolean) => void;
+  onApplyCodeToWorkspace?: (filePath: string, content: string, sourceLabel: string) => void;
+}
+
+export default function DartAstAnalyzerTab({
+  workspaceFiles = [],
+  activeWorkspaceFilePath,
+  onSaveToWorkspace,
+  onApplyCodeToWorkspace,
+}: DartAstAnalyzerTabProps = {}) {
+  const { t } = useI18n();
+  const dartWorkspaceFiles = useMemo(
+    () => workspaceFiles.filter((f) => f.path.endsWith('.dart')),
+    [workspaceFiles]
+  );
+  const initialWorkspaceFile = useMemo(
+    () =>
+      dartWorkspaceFiles.find((f) => f.path === activeWorkspaceFilePath) ??
+      dartWorkspaceFiles[0] ??
+      null,
+    [dartWorkspaceFiles, activeWorkspaceFilePath]
+  );
+
+  const [bufferMode, setBufferMode] = useState<'workspace' | 'preset'>(() =>
+    initialWorkspaceFile ? 'workspace' : 'preset'
+  );
+  const [selectedWorkspacePath, setSelectedWorkspacePath] = useState<string>(
+    () => initialWorkspaceFile?.path ?? ''
+  );
   const [selectedPresetId, setSelectedPresetId] = useState(DART3_AST_PRESETS[0].id);
-  const [sourceCode, setSourceCode] = useState(DART3_AST_PRESETS[0].code);
+  const [sourceCode, setSourceCode] = useState(
+    () => initialWorkspaceFile?.content ?? DART3_AST_PRESETS[0].code
+  );
   const [strictness, setStrictness] = useState<AstLintStrictness>('strict_null_safety');
   const [disabledRules, setDisabledRules] = useState<string[]>([]);
   const [inspectorTab, setInspectorTab] = useState<InspectorSubTab>('diagnostics');
@@ -52,6 +87,7 @@ export default function DartAstAnalyzerTab() {
   const [focusedLine, setFocusedLine] = useState<number | null>(null);
   const [showDiff, setShowDiff] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const [aiLoading, setAiLoading] = useState(false);
   const [aiReport, setAiReport] = useState<string | null>(null);
@@ -59,6 +95,12 @@ export default function DartAstAnalyzerTab() {
 
   const activePreset =
     DART3_AST_PRESETS.find((p) => p.id === selectedPresetId) ?? DART3_AST_PRESETS[0];
+  const activeWorkspaceNode =
+    dartWorkspaceFiles.find((f) => f.path === selectedWorkspacePath) ?? initialWorkspaceFile;
+  const activeBufferPath =
+    bufferMode === 'workspace' && activeWorkspaceNode
+      ? activeWorkspaceNode.path
+      : activePreset.filePath;
 
   // Real-time AST parsing & linting on every keystroke or rule profile update
   const analysis = useMemo(
@@ -113,12 +155,42 @@ export default function DartAstAnalyzerTab() {
   const handleSelectPreset = (id: string) => {
     const found = DART3_AST_PRESETS.find((p) => p.id === id);
     if (!found) return;
+    setBufferMode('preset');
     setSelectedPresetId(found.id);
     setSourceCode(found.code);
     setFocusedLine(null);
     setShowDiff(false);
     setAiReport(null);
     setAiError(null);
+  };
+
+  const handleSelectWorkspaceFile = (filePath: string) => {
+    const found = dartWorkspaceFiles.find((f) => f.path === filePath);
+    if (!found) return;
+    setBufferMode('workspace');
+    setSelectedWorkspacePath(found.path);
+    setSourceCode(found.content);
+    setFocusedLine(null);
+    setShowDiff(false);
+    setAiReport(null);
+    setAiError(null);
+  };
+
+  const handleCommitToWorkspace = (navigateToIde: boolean) => {
+    const targetPath =
+      bufferMode === 'workspace' && activeWorkspaceNode
+        ? activeWorkspaceNode.path
+        : `lib/features/ast_lab/${selectedPresetId.replace(/[^a-z0-9_]/gi, '_')}.dart`;
+    const nextCode = showDiff ? autoFixPreview.code : sourceCode;
+    if (onSaveToWorkspace) {
+      onSaveToWorkspace(targetPath, nextCode, navigateToIde);
+    } else if (onApplyCodeToWorkspace) {
+      onApplyCodeToWorkspace(targetPath, nextCode, 'Dart 3 AST Analyzer');
+    }
+    if (!navigateToIde) {
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 1800);
+    }
   };
 
   const handleFocusLine = (line: number) => {
@@ -222,8 +294,8 @@ export default function DartAstAnalyzerTab() {
       <button
         type="button"
         onClick={() => handleFocusLine(node.line)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-sky-50/70"
-        style={{ paddingLeft: `${16 + depth * 18}px` }}
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-start text-xs transition-colors hover:bg-sky-50/70"
+        style={{ paddingInlineStart: `${16 + depth * 18}px` }}
       >
         <div className="flex min-w-0 items-center gap-2">
           <Braces
@@ -259,21 +331,51 @@ export default function DartAstAnalyzerTab() {
       <div className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 xl:flex-row xl:items-center">
         <div className="min-w-0">
           <h1 className="font-display text-lg font-bold text-slate-900 sm:text-xl">
-            Dart 3 Sound Null-Safety &amp; Real-Time AST Linter
+            {t.astTitle}
           </h1>
-          <p className="mt-0.5 text-xs text-slate-600">{activePreset.description}</p>
+          <p className="mt-0.5 text-xs text-slate-600">
+            {bufferMode === 'workspace' && activeWorkspaceNode
+              ? `${t.astWorkspaceFileLabel} ${activeWorkspaceNode.path}`
+              : activePreset.description}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {dartWorkspaceFiles.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="dart-ast-workspace-file" className="text-xs font-medium text-slate-600">
+                {t.astWorkspaceFileLabel}
+              </label>
+              <select
+                id="dart-ast-workspace-file"
+                value={bufferMode === 'workspace' ? activeWorkspaceNode?.path ?? '' : ''}
+                onChange={(e) => {
+                  if (e.target.value) handleSelectWorkspaceFile(e.target.value);
+                }}
+                className="max-w-[220px] rounded-lg border border-sky-300 bg-sky-50/50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-sky-600 focus:outline-none"
+              >
+                <option value="">Load from Workspace...</option>
+                {dartWorkspaceFiles.map((wf) => (
+                  <option key={wf.path} value={wf.path}>
+                    {wf.path}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <label htmlFor="dart-ast-preset" className="sr-only">
             Select Dart 3 analysis preset
           </label>
           <select
             id="dart-ast-preset"
-            value={selectedPresetId}
-            onChange={(e) => handleSelectPreset(e.target.value)}
+            value={bufferMode === 'preset' ? selectedPresetId : ''}
+            onChange={(e) => {
+              if (e.target.value) handleSelectPreset(e.target.value);
+            }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-sky-600 focus:outline-none"
           >
+            <option value="">Presets...</option>
             {DART3_AST_PRESETS.map((preset) => (
               <option key={preset.id} value={preset.id}>
                 {preset.label}
@@ -288,9 +390,9 @@ export default function DartAstAnalyzerTab() {
           >
             {(
               [
-                { id: 'standard', label: 'Standard' },
-                { id: 'strict_null_safety', label: 'Strict Null Safety' },
-                { id: 'very_good', label: 'Very Good' },
+                { id: 'standard', label: t.astStrictStandard },
+                { id: 'strict_null_safety', label: t.astStrictNull },
+                { id: 'very_good', label: t.astStrictVeryGood },
               ] as const
             ).map((opt) => (
               <button
@@ -313,7 +415,7 @@ export default function DartAstAnalyzerTab() {
       {/* Real Parsed AST & Smell Counts (Tabular Numerals) */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Null-Safety Hazards</div>
+          <div className="text-xs text-slate-500">{t.astMetricNull}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {analysis.metrics.nullSafetyCount}
           </div>
@@ -323,7 +425,7 @@ export default function DartAstAnalyzerTab() {
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Code Smells &amp; Idioms</div>
+          <div className="text-xs text-slate-500">{t.astMetricSmells}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {analysis.metrics.codeSmellCount + analysis.metrics.dart3IdiomCount}
           </div>
@@ -333,7 +435,7 @@ export default function DartAstAnalyzerTab() {
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">AST Declarations</div>
+          <div className="text-xs text-slate-500">{t.astMetricNodes}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {analysis.metrics.astNodeCount}
           </div>
@@ -343,7 +445,7 @@ export default function DartAstAnalyzerTab() {
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Control-Flow Complexity</div>
+          <div className="text-xs text-slate-500">{t.astMetricComplexity}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             Depth {analysis.metrics.maxNestingDepth}
           </div>
@@ -360,7 +462,7 @@ export default function DartAstAnalyzerTab() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-2.5">
             <div className="flex min-w-0 items-center gap-2 font-mono text-xs text-slate-200">
               <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <span className="truncate">{activePreset.filePath}</span>
+              <span className="truncate">{activeBufferPath}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -376,7 +478,7 @@ export default function DartAstAnalyzerTab() {
                     }`}
                   >
                     <GitCompare className="h-3.5 w-3.5" />
-                    <span>{showDiff ? 'Edit Source' : 'Preview Fixes'}</span>
+                    <span>{showDiff ? t.astEditSource : t.astPreviewFixes}</span>
                   </button>
                   <button
                     type="button"
@@ -385,8 +487,28 @@ export default function DartAstAnalyzerTab() {
                   >
                     <Wand2 className="h-3.5 w-3.5" />
                     <span className="tabular-nums">
-                      Auto-Fix All ({autoFixPreview.appliedCount})
+                      {t.astAutoFixAll} ({autoFixPreview.appliedCount})
                     </span>
+                  </button>
+                </>
+              )}
+              {(onSaveToWorkspace || onApplyCodeToWorkspace) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleCommitToWorkspace(false)}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-600 bg-emerald-950/60 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-900/70"
+                  >
+                    {savedNotice ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <FileCode2 className="h-3.5 w-3.5" />}
+                    <span>{savedNotice ? t.copiedBtn : t.astSaveToWorkspaceFile}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCommitToWorkspace(true)}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-sky-700 bg-sky-900/40 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-900/70"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" />
+                    <span>{t.astSendWorkspace}</span>
                   </button>
                 </>
               )}
@@ -432,40 +554,70 @@ export default function DartAstAnalyzerTab() {
 
           {showDiff ? (
             <div className="flex max-h-[500px] min-h-[440px] flex-1 flex-col overflow-hidden bg-slate-950">
-              <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/70 px-4 py-2 font-mono text-[11px] tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/70 px-4 py-2 font-mono text-[11px] tabular-nums">
                 <span className="text-slate-300">
-                  AST Auto-Fix Diff ({autoFixPreview.appliedCount} transforms)
+                  Side-by-Side AST Auto-Fix Preview ({autoFixPreview.appliedCount} transforms)
                 </span>
                 <div className="flex items-center gap-3">
                   <span className="text-red-400">
-                    -{diffHunks.filter((d) => d.type === 'removed').length} lines
+                    -{diffHunks.filter((d) => d.type === 'removed').length} removed
                   </span>
                   <span className="text-emerald-400">
-                    +{diffHunks.filter((d) => d.type === 'added').length} lines
+                    +{diffHunks.filter((d) => d.type === 'added').length} added
                   </span>
                 </div>
               </div>
-              <div className="flex-1 overflow-auto p-3 font-mono text-xs leading-6">
-                {diffHunks.map((entry, idx) => (
-                  <div
-                    key={`${entry.lineNumber}-${entry.type}-${idx}`}
-                    className={`flex gap-3 px-2 ${
-                      entry.type === 'removed'
-                        ? 'bg-red-950/60 text-red-300'
-                        : entry.type === 'added'
-                          ? 'bg-emerald-950/60 text-emerald-300'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    <span className="w-8 shrink-0 select-none text-right text-slate-600 tabular-nums">
-                      {entry.lineNumber}
-                    </span>
-                    <span className="w-3 shrink-0 select-none">
-                      {entry.type === 'removed' ? '-' : entry.type === 'added' ? '+' : ' '}
-                    </span>
-                    <span className="whitespace-pre-wrap break-all">{entry.text || ' '}</span>
+              <div className="grid flex-1 grid-cols-1 divide-y divide-slate-800 overflow-auto md:grid-cols-2 md:divide-x md:divide-y-0">
+                <div className="min-w-0 overflow-auto p-3 font-mono text-xs leading-6">
+                  <div className="mb-2 border-b border-slate-800 pb-1 text-[10px] font-semibold uppercase tracking-wide text-red-400">
+                    Original Source
                   </div>
-                ))}
+                  {sourceCode.split('\n').map((lineText, idx) => {
+                    const lineNo = idx + 1;
+                    const isRemoved = diffHunks.some(
+                      (d) => d.type === 'removed' && d.lineNumber === lineNo
+                    );
+                    return (
+                      <button
+                        key={`orig-${lineNo}`}
+                        type="button"
+                        onClick={() => handleFocusLine(lineNo)}
+                        className={`flex w-full gap-2.5 px-1.5 text-left hover:bg-slate-900 ${
+                          isRemoved ? 'bg-red-950/60 text-red-200' : 'text-slate-400'
+                        }`}
+                      >
+                        <span className="w-6 shrink-0 select-none text-right text-slate-600 tabular-nums">
+                          {lineNo}
+                        </span>
+                        <span className="whitespace-pre-wrap break-all">{lineText || ' '}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="min-w-0 overflow-auto p-3 font-mono text-xs leading-6">
+                  <div className="mb-2 border-b border-slate-800 pb-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-400">
+                    Auto-Fixed Dart 3
+                  </div>
+                  {autoFixPreview.code.split('\n').map((lineText, idx) => {
+                    const lineNo = idx + 1;
+                    const isAdded = diffHunks.some(
+                      (d) => d.type === 'added' && d.lineNumber === lineNo
+                    );
+                    return (
+                      <div
+                        key={`fix-${lineNo}`}
+                        className={`flex gap-2.5 px-1.5 ${
+                          isAdded ? 'bg-emerald-950/60 text-emerald-200' : 'text-slate-300'
+                        }`}
+                      >
+                        <span className="w-6 shrink-0 select-none text-right text-slate-600 tabular-nums">
+                          {lineNo}
+                        </span>
+                        <span className="whitespace-pre-wrap break-all">{lineText || ' '}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : (
@@ -525,7 +677,7 @@ export default function DartAstAnalyzerTab() {
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-600 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${aiLoading ? 'animate-spin' : ''}`} />
-              <span>{aiLoading ? 'Auditing...' : 'AI Deep AST Review'}</span>
+              <span>{aiLoading ? 'Auditing...' : t.astDeepAuditBtn}</span>
             </button>
           </div>
         </div>
@@ -545,7 +697,7 @@ export default function DartAstAnalyzerTab() {
                 }`}
               >
                 <ShieldAlert className="h-3.5 w-3.5" />
-                <span className="tabular-nums">Diagnostics ({analysis.findings.length})</span>
+                <span className="tabular-nums">{t.astTabDiagnostics} ({analysis.findings.length})</span>
               </button>
               <button
                 type="button"
@@ -557,7 +709,7 @@ export default function DartAstAnalyzerTab() {
                 }`}
               >
                 <ListTree className="h-3.5 w-3.5" />
-                <span className="tabular-nums">AST Outline ({analysis.metrics.astNodeCount})</span>
+                <span className="tabular-nums">{t.astTabOutline} ({analysis.metrics.astNodeCount})</span>
               </button>
               <button
                 type="button"
@@ -570,7 +722,7 @@ export default function DartAstAnalyzerTab() {
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span className="tabular-nums">
-                  Rules ({DART3_AST_RULE_CATALOG.length - disabledRules.length}/
+                  {t.astTabRules} ({DART3_AST_RULE_CATALOG.length - disabledRules.length}/
                   {DART3_AST_RULE_CATALOG.length})
                 </span>
               </button>
@@ -581,7 +733,7 @@ export default function DartAstAnalyzerTab() {
             <>
               <div className="space-y-2.5 border-b border-slate-200 p-4">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <label htmlFor="ast-diag-search" className="sr-only">
                     Filter diagnostics and code smells
                   </label>
@@ -591,7 +743,7 @@ export default function DartAstAnalyzerTab() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter diagnostics by rule, scope, or smell..."
-                    className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pe-3 ps-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
                   />
                 </div>
 
@@ -686,7 +838,7 @@ export default function DartAstAnalyzerTab() {
                         <button
                           type="button"
                           onClick={() => handleFocusLine(item.line)}
-                          className="min-w-0 flex-1 text-left text-sm font-semibold text-slate-900 hover:text-sky-800"
+                          className="min-w-0 flex-1 text-start text-sm font-semibold text-slate-900 hover:text-sky-800"
                         >
                           {item.title}
                         </button>
@@ -753,7 +905,7 @@ export default function DartAstAnalyzerTab() {
                     <button
                       type="button"
                       onClick={() => toggleRuleEnabled(rule.ruleId)}
-                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                      className="flex min-w-0 flex-1 items-start gap-3 text-start"
                     >
                       {enabled ? (
                         <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />

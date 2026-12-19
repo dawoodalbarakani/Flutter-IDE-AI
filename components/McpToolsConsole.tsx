@@ -20,6 +20,7 @@ import { MCP_PROMPTS, MCP_TOOLS } from '@/lib/mcp-protocol';
 import { ARCHITECTURAL_BLUEPRINTS } from '@/lib/flutter-knowledge';
 import { filterMcpTools } from '@/lib/workbench-helpers';
 import { generateBrowserPkcePair, type OAuthSessionCredentials } from '@/lib/browser-pkce';
+import { useI18n } from '@/lib/i18n';
 import McpOAuthBanner from './McpOAuthBanner';
 
 type InspectorTab = 'tools' | 'resources' | 'prompts' | 'dart' | 'oauth_e2e';
@@ -612,7 +613,7 @@ export default function McpToolsConsole({
           initRes.ok &&
           Boolean(sessionId) &&
           listRes.ok &&
-          toolCount >= 13 &&
+          toolCount >= 14 &&
           callRes.ok &&
           callText.includes('withValues'),
         latencyMs: Math.round(performance.now() - t0),
@@ -726,7 +727,8 @@ export default function McpToolsConsole({
     }
   };
 
-  const activeTool = MCP_TOOLS.find((t) => t.name === selectedToolName) ?? MCP_TOOLS[0];
+  const { t } = useI18n();
+  const activeTool = MCP_TOOLS.find((tool) => tool.name === selectedToolName) ?? MCP_TOOLS[0];
   const activeDartFile = dartFiles.find((f) => f.path === selectedDartPath) ?? dartFiles[0];
 
   return (
@@ -753,7 +755,7 @@ export default function McpToolsConsole({
             }`}
           >
             <Terminal className="h-3.5 w-3.5" />
-            <span>Tools ({MCP_TOOLS.length})</span>
+            <span>{t.mcpToolsTab} ({MCP_TOOLS.length})</span>
           </button>
           <button
             type="button"
@@ -765,7 +767,7 @@ export default function McpToolsConsole({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            <span>Resources ({ARCHITECTURAL_BLUEPRINTS.length})</span>
+            <span>{t.mcpResourcesTab} ({ARCHITECTURAL_BLUEPRINTS.length})</span>
           </button>
           <button
             type="button"
@@ -777,7 +779,7 @@ export default function McpToolsConsole({
             }`}
           >
             <MessageSquareCode className="h-3.5 w-3.5" />
-            <span>Prompts ({MCP_PROMPTS.length})</span>
+            <span>{t.mcpPromptsTab} ({MCP_PROMPTS.length})</span>
           </button>
           <button
             type="button"
@@ -789,7 +791,7 @@ export default function McpToolsConsole({
             }`}
           >
             <Code2 className="h-3.5 w-3.5" />
-            <span>Dart 3 Core</span>
+            <span>{t.mcpDartBundleTab}</span>
           </button>
           <button
             type="button"
@@ -801,7 +803,7 @@ export default function McpToolsConsole({
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>OAuth 2.1 E2E</span>
+            <span>{t.mcpOAuthE2eTab}</span>
           </button>
         </div>
       </div>
@@ -823,7 +825,7 @@ export default function McpToolsConsole({
             {inspectorTab === 'tools' && (
               <div className="space-y-2.5 border-b border-slate-200 bg-slate-50 p-4">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <label htmlFor="mcp-tool-search" className="sr-only">
                     Filter MCP tools
                   </label>
@@ -832,8 +834,8 @@ export default function McpToolsConsole({
                     type="text"
                     value={toolSearch}
                     onChange={(e) => setToolSearch(e.target.value)}
-                    placeholder="Filter 13 MCP tools by name or purpose..."
-                    className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                    placeholder={`Filter ${MCP_TOOLS.length} MCP tools by name or purpose...`}
+                    className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pe-3 ps-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
@@ -869,7 +871,7 @@ export default function McpToolsConsole({
                       key={tool.name}
                       type="button"
                       onClick={() => selectTool(tool.name)}
-                      className={`w-full px-5 py-4 text-left transition-colors ${
+                      className={`w-full px-5 py-4 text-start transition-colors ${
                         selectedToolName === tool.name ? 'bg-sky-50/70' : 'hover:bg-slate-50'
                       }`}
                     >
@@ -892,7 +894,7 @@ export default function McpToolsConsole({
                     key={bp.id}
                     type="button"
                     onClick={() => selectResource(bp.uri)}
-                    className="w-full px-5 py-4 text-left transition-colors hover:bg-slate-50"
+                    className="w-full px-5 py-4 text-start transition-colors hover:bg-slate-50"
                   >
                     <div className="font-mono text-xs font-semibold text-sky-800">{bp.uri}</div>
                     <div className="mt-1 text-sm font-semibold text-slate-900">{bp.title}</div>
@@ -906,7 +908,7 @@ export default function McpToolsConsole({
                     key={prompt.name}
                     type="button"
                     onClick={() => selectPrompt(prompt.name)}
-                    className="w-full px-5 py-4 text-left transition-colors hover:bg-slate-50"
+                    className="w-full px-5 py-4 text-start transition-colors hover:bg-slate-50"
                   >
                     <div className="font-mono text-xs font-semibold text-slate-900">
                       {prompt.name}
@@ -1041,7 +1043,7 @@ export default function McpToolsConsole({
                   key={file.path}
                   type="button"
                   onClick={() => setSelectedDartPath(file.path)}
-                  className={`w-full px-4 py-3 text-left font-mono text-xs transition-colors ${
+                  className={`w-full px-4 py-3 text-start font-mono text-xs transition-colors ${
                     activeDartFile?.path === file.path
                       ? 'bg-sky-50 font-semibold text-sky-900'
                       : 'text-slate-700 hover:bg-slate-50'
@@ -1127,7 +1129,7 @@ export default function McpToolsConsole({
                 Workspace OAuth Passcode for E2E Validation
               </label>
               <div className="relative">
-                <KeyRound className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
                   id="e2e-oauth-passcode"
                   type="password"
@@ -1140,7 +1142,7 @@ export default function McpToolsConsole({
                       ? 'Create 8+ char passcode'
                       : 'Workspace passcode'
                   }
-                  className="w-52 rounded-lg border border-slate-300 bg-white py-2.5 pl-8 pr-3 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+                  className="w-52 rounded-lg border border-slate-300 bg-white py-2.5 pe-3 ps-8 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
                 />
               </div>
               <button
